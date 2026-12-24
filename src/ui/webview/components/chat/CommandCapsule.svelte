@@ -19,7 +19,7 @@
     } from '../../state/chatStore';
     import { modelConfigStore, selectedReasoningEffort } from '../../state/modelStore';
     import { activeTab, isConnected, postToHost, showToast, voiceTranscriptStore, appVersion, openModal } from '../../state/uiStore';
-    import { t } from '../../i18n';
+    import { tStore as t } from '../../i18n';
     import CommandPalette from './CommandPalette.svelte';
 
     let inputText = '';
@@ -58,6 +58,9 @@
     $: reqRemaining = $tokenUsage?.requestsRemaining;
     $: sessionCalls = $tokenUsage?.apiCallCount || 0;
     $: todayCalls = $tokenUsage?.todayRequests || 0;
+    $: cachedCount = $tokenUsage?.cachedTokens || 0;
+    $: promptCount = $tokenUsage?.prompt || 0;
+    $: cacheHitPct = (cachedCount + promptCount) > 0 ? Math.round((cachedCount / (cachedCount + promptCount)) * 100) : 0;
     $: quotaWindows = Array.isArray($tokenUsage?.quotaWindows) ? $tokenUsage.quotaWindows : [];
 
     $: displayCwd = $currentCwdStore
@@ -177,7 +180,7 @@
                         size: blob.size,
                         data: base64
                     });
-                    showToast('تصویر کلیپ‌بورد پیوست شد');
+                    showToast($t('toast.clipboardImage'));
                 };
                 reader.readAsDataURL(blob);
                 break;
@@ -222,7 +225,7 @@
                         content: String(reader.result)
                     });
                 }
-                showToast(`فایل ${file.name} اضافه شد`);
+                showToast($t('toast.fileAdded', { name: file.name }));
             };
             if (isImg) {
                 reader.readAsDataURL(file);
@@ -249,7 +252,7 @@
         }, 1000);
 
         postToHost({ type: 'startVoiceRecording' });
-        showToast('🎙️ در حال ضبط صدا... برای اتمام دوباره کلیک کنید.');
+        showToast($t('voice.recording'));
     }
 
     function stopVoiceRecording() {
@@ -261,7 +264,7 @@
         }
         recordingSeconds = 0;
         postToHost({ type: 'stopVoiceRecording' });
-        showToast('⏳ در حال پردازش صوت...');
+        showToast($t('voice.processing'));
     }
 
     function submitPrompt() {
@@ -301,24 +304,24 @@
     function selectFolder(fPath) {
         setCwd(fPath);
         isCwdDropdownOpen = false;
-        showToast('پوشه کاری تغییر یافت');
+        showToast($t('toast.cwdChanged'));
     }
 
     function handleNewChat() {
         startNewSession();
-        showToast('گفتگوی جدید آغاز شد');
+        showToast($t('toast.newChat'));
     }
 
     function handleClearChat() {
         openModal({
             icon: '🧹',
-            title: t('modal.confirmTitle'),
-            message: t('modal.clearChat'),
-            confirmLabel: t('modal.clearChatConfirm'),
-            cancelLabel: t('modal.cancel'),
+            title: $t('modal.confirmTitle'),
+            message: $t('modal.clearChat'),
+            confirmLabel: $t('modal.clearChatConfirm'),
+            cancelLabel: $t('modal.cancel'),
             onConfirm: () => {
                 clearMessages();
-                showToast(t('modal.clearChatSuccess'));
+                showToast($t('modal.clearChatSuccess'));
             }
         });
     }
@@ -327,13 +330,13 @@
         isTelemetryHudOpen = false;
         openModal({
             icon: '🗜️',
-            title: t('modal.compressTitle'),
-            message: t('modal.compressMessage'),
-            confirmLabel: t('modal.compressConfirm'),
-            cancelLabel: t('modal.cancel'),
+            title: $t('modal.compressTitle'),
+            message: $t('modal.compressMessage'),
+            confirmLabel: $t('modal.compressConfirm'),
+            cancelLabel: $t('modal.cancel'),
             onConfirm: () => {
                 requestContextCompression();
-                showToast(t('modal.compressingInProgress'));
+                showToast($t('modal.compressingInProgress'));
             }
         });
     }
@@ -349,7 +352,7 @@
     function handleRefreshTelemetry(e) {
         if (e) e.stopPropagation();
         postToHost({ type: 'refreshUsage' });
-        showToast('🔄 ' + t('hud.refreshTelemetry'));
+        showToast('🔄 ' + $t('hud.refreshTelemetry'));
     }
 </script>
 
@@ -361,105 +364,105 @@
             id="telemetry-hud-window"
             class="telemetry-hud-window"
             role="dialog"
-            aria-label={t('hud.title')}
+            aria-label={$t('hud.title')}
         >
             <div class="telemetry-hud-header">
                 <div class="telemetry-hud-title">
                     <span>{contextIcon}</span>
-                    <span>{t('hud.title')}</span>
+                    <span>{$t('hud.title')}</span>
                 </div>
                 <div class="telemetry-hud-actions">
                     <button type="button" class="telemetry-mini-btn" on:click={handleRefreshTelemetry}>
-                        🔄 {t('hud.refreshTelemetry')}
+                        🔄 {$t('hud.refreshTelemetry')}
                     </button>
-                    <button type="button" class="telemetry-mini-btn" on:click={() => isTelemetryHudOpen = false}>✕</button>
+                    <button type="button" class="telemetry-mini-btn" on:click={() => isTelemetryHudOpen = false} aria-label={$t('modal.close')}>✕</button>
                 </div>
             </div>
 
             <div class="telemetry-section">
                 <div class="telemetry-section-label">
-                    <span>{t('hud.contextWindow')} ({$tokenUsage?.ceilingSource || 'Dynamic'})</span>
-                    <span>{contextPercent}%</span>
+                    <span>{$t('hud.contextWindow')} (<bdi>{$tokenUsage?.ceilingSource || 'Dynamic'}</bdi>)</span>
+                    <span dir="ltr">{contextPercent}%</span>
                 </div>
                 <div class="telemetry-bar-track">
                     <div class="telemetry-bar-fill {contextHealth}" style="width: {Math.min(100, contextPercent)}%;"></div>
                 </div>
                 <div class="telemetry-stats-grid">
                     <div class="telemetry-stat-box">
-                        <span class="telemetry-stat-k">{t('hud.used')}</span>
-                        <span class="telemetry-stat-v">{contextTotal.toLocaleString()}</span>
+                        <span class="telemetry-stat-k">{$t('hud.used')}</span>
+                        <span class="telemetry-stat-v" dir="ltr">{contextTotal.toLocaleString()}</span>
                     </div>
                     <div class="telemetry-stat-box">
-                        <span class="telemetry-stat-k">{t('hud.remaining')}</span>
-                        <span class="telemetry-stat-v">{contextRemaining.toLocaleString()}</span>
+                        <span class="telemetry-stat-k">{$t('hud.remaining')}</span>
+                        <span class="telemetry-stat-v" dir="ltr">{contextRemaining.toLocaleString()}</span>
                     </div>
                     <div class="telemetry-stat-box three-col">
-                        <span class="telemetry-stat-k">{t('hud.capacity')}</span>
-                        <span class="telemetry-stat-v">{contextMax.toLocaleString()} tokens</span>
+                        <span class="telemetry-stat-k">{$t('hud.capacity')}</span>
+                        <span class="telemetry-stat-v" dir="ltr">{contextMax.toLocaleString()} tokens</span>
                     </div>
                 </div>
             </div>
 
             <div class="telemetry-section">
                 <div class="telemetry-section-label">
-                    <span>{t('hud.tokensBreakdown')}</span>
+                    <span>{$t('hud.tokensBreakdown')}</span>
                     <button type="button" class="telemetry-mini-btn" on:click={handleQuickCompress}>
-                        🗜️ {t('banner.compressAction')}
+                        🗜️ {$t('banner.compressAction')}
                     </button>
                 </div>
                 <div class="telemetry-stats-grid">
                     <div class="telemetry-stat-box">
-                        <span class="telemetry-stat-k">ورودی / Prompt</span>
-                        <span class="telemetry-stat-v">{($tokenUsage?.prompt || 0).toLocaleString()}</span>
+                        <span class="telemetry-stat-k">{$t('hud.prompt')}</span>
+                        <span class="telemetry-stat-v" dir="ltr">{promptCount.toLocaleString()}</span>
                     </div>
                     <div class="telemetry-stat-box">
-                        <span class="telemetry-stat-k">خروجی / Output</span>
-                        <span class="telemetry-stat-v">{($tokenUsage?.completion || 0).toLocaleString()}</span>
+                        <span class="telemetry-stat-k">{$t('hud.output')}</span>
+                        <span class="telemetry-stat-v" dir="ltr">{($tokenUsage?.completion || 0).toLocaleString()}</span>
                     </div>
                     <div class="telemetry-stat-box">
-                        <span class="telemetry-stat-k">کش / Cached</span>
-                        <span class="telemetry-stat-v">{($tokenUsage?.cachedTokens || 0).toLocaleString()}</span>
+                        <span class="telemetry-stat-k">{$t('hud.cached')} ({cacheHitPct}%)</span>
+                        <span class="telemetry-stat-v" dir="ltr">{cachedCount.toLocaleString()}</span>
                     </div>
                     <div class="telemetry-stat-box">
-                        <span class="telemetry-stat-k">استدلال / Reasoning</span>
-                        <span class="telemetry-stat-v">{($tokenUsage?.reasoningTokens || 0).toLocaleString()}</span>
+                        <span class="telemetry-stat-k">{$t('hud.reasoning')}</span>
+                        <span class="telemetry-stat-v" dir="ltr">{($tokenUsage?.reasoningTokens || 0).toLocaleString()}</span>
                     </div>
                 </div>
             </div>
 
             <div class="telemetry-section">
                 <div class="telemetry-section-label">
-                    <span>{t('hud.requestsQuota')}</span>
+                    <span>{$t('hud.requestsQuota')}</span>
                     {#if $tokenUsage?.quotaPlan}
-                        <span>{$tokenUsage.quotaPlan}</span>
+                        <span><bdi>{$tokenUsage.quotaPlan}</bdi></span>
                     {/if}
                 </div>
                 <div class="telemetry-stats-grid">
                     <div class="telemetry-stat-box">
-                        <span class="telemetry-stat-k">{t('hud.sessionCalls')}</span>
-                        <span class="telemetry-stat-v">{sessionCalls}</span>
+                        <span class="telemetry-stat-k">{$t('hud.sessionCalls')}</span>
+                        <span class="telemetry-stat-v" dir="ltr">{sessionCalls}</span>
                     </div>
                     <div class="telemetry-stat-box">
-                        <span class="telemetry-stat-k">{t('hud.todayCalls')}</span>
-                        <span class="telemetry-stat-v">{todayCalls}</span>
+                        <span class="telemetry-stat-k">{$t('hud.todayCalls')}</span>
+                        <span class="telemetry-stat-v" dir="ltr">{todayCalls}</span>
                     </div>
                     {#if reqLimit !== null && reqLimit !== undefined}
                         {@const qPct = reqLimit > 0 ? Math.min(100, Math.round(((reqUsed || 0) / reqLimit) * 100)) : 0}
                         <div class="telemetry-stat-box three-col">
-                            <span class="telemetry-stat-k">{t('hud.dailyQuota')}</span>
-                            <span class="telemetry-stat-v">{reqUsed ?? 0} / {reqRemaining ?? Math.max(0, reqLimit - (reqUsed || 0))} / {reqLimit} ({qPct}%)</span>
+                            <span class="telemetry-stat-k">{$t('hud.dailyQuota')}</span>
+                            <span class="telemetry-stat-v" dir="ltr">{reqUsed ?? 0} / {reqRemaining ?? Math.max(0, reqLimit - (reqUsed || 0))} / {reqLimit} ({qPct}%)</span>
                         </div>
                     {/if}
                     {#if $tokenUsage?.creditsRemaining !== null && $tokenUsage?.creditsRemaining !== undefined}
                         <div class="telemetry-stat-box three-col">
-                            <span class="telemetry-stat-k">{t('hud.credits')}</span>
-                            <span class="telemetry-stat-v">${Number($tokenUsage.creditsRemaining).toFixed(4)}</span>
+                            <span class="telemetry-stat-k">{$t('hud.credits')}</span>
+                            <span class="telemetry-stat-v" dir="ltr">${Number($tokenUsage.creditsRemaining).toFixed(4)}</span>
                         </div>
                     {/if}
                     {#each quotaWindows as qw}
                         <div class="telemetry-stat-box three-col">
-                            <span class="telemetry-stat-k">{qw.label}</span>
-                            <span class="telemetry-stat-v">{qw.usedPercent}% مصرف · {qw.remainingPercent}% مانده</span>
+                            <span class="telemetry-stat-k"><bdi>{qw.label}</bdi></span>
+                            <span class="telemetry-stat-v">{$t('hud.windowUsed', { used: qw.usedPercent, remaining: qw.remainingPercent })}</span>
                         </div>
                     {/each}
                 </div>
@@ -496,7 +499,7 @@
                         {#if att.size}
                             <span class="chip-size">{formatSize(att.size)}</span>
                         {/if}
-                        <button type="button" class="chip-remove-btn" on:click={() => removeAttachment(att.id)} title="حذف پیوست">✕</button>
+                        <button type="button" class="chip-remove-btn" on:click={() => removeAttachment(att.id)} title={$t('composer.removeAttachment')}>✕</button>
                     </div>
                 {/each}
             </div>
@@ -508,12 +511,13 @@
                 type="button" 
                 class="capsule-slash-tag" 
                 id="btn-trigger-slash" 
-                title="دستورات سریع (کلید /)"
+                title={$t('composer.slashTitle')}
                 on:click={() => isPaletteOpen = !isPaletteOpen}
             >/</button>
 
             <textarea
                 id="prompt-input"
+                dir="auto"
                 bind:this={textareaElement}
                 bind:value={inputText}
                 on:input={handleInput}
@@ -521,11 +525,11 @@
                 on:paste={handlePaste}
                 on:focus={() => isFocused = true}
                 on:blur={() => isFocused = false}
-                placeholder={$isStreaming ? 'پیام بعدی‌تان را بنویسید...' : 'از هرمس بخواهید؛ بقیه‌اش با من.'}
+                placeholder={$isStreaming ? $t('composer.placeholderStreaming') : $t('composer.placeholder')}
                 rows="1"
             ></textarea>
 
-            <span class="capsule-hint" id="capsule-hint">دستور سریع با /</span>
+            <span class="capsule-hint" id="capsule-hint">{$t('composer.hint')}</span>
         </div>
 
         <!-- Controls Row -->
@@ -536,11 +540,11 @@
                     type="button" 
                     class="capsule-model-pill" 
                     id="capsule-model-pill" 
-                    title="تغییر سریع مدل هوش مصنوعی"
+                    title={$t('composer.selectModel')}
                     on:click={openModelPicker}
                 >
                     <span class="model-pill-icon">🤖</span>
-                    <span class="model-pill-name" id="capsule-model-name">{cleanModel}</span>
+                    <span class="model-pill-name" id="capsule-model-name"><bdi>{cleanModel}</bdi></span>
                     <span class="model-pill-arrow">▾</span>
                 </button>
 
@@ -549,11 +553,11 @@
                     type="button" 
                     class="capsule-model-pill capsule-reasoning-pill" 
                     id="capsule-reasoning-pill" 
-                    title="سطح تفکر و استدلال مدل: {$selectedReasoningEffort || 'high'} (کلیک برای تنظیمات)"
+                    title={$t('composer.reasoningTitle', { effort: $selectedReasoningEffort || 'high' })}
                     on:click={openModelPicker}
                 >
                     <span class="model-pill-icon">🧠</span>
-                    <span class="model-pill-name" id="capsule-reasoning-name">{$selectedReasoningEffort || 'high'}</span>
+                    <span class="model-pill-name" id="capsule-reasoning-name"><bdi>{$selectedReasoningEffort || 'high'}</bdi></span>
                 </button>
 
                 <!-- Always-Visible Context Window, Tokens & Requests HUD Pill -->
@@ -561,16 +565,16 @@
                     type="button" 
                     class="capsule-model-pill capsule-context-pill {contextHealth}" 
                     id="capsule-context-pill" 
-                    title="پنجره زمینه: {formatTokens(contextTotal)} مصرف / {formatTokens(contextRemaining)} باقی‌مانده از {formatTokens(contextMax)} ({contextPercent}%) — کلیک برای جزئیات توکن و درخواست‌ها"
+                    title={$t('composer.contextTitle', { used: formatTokens(contextTotal), remaining: formatTokens(contextRemaining), max: formatTokens(contextMax), pct: contextPercent })}
                     on:click|stopPropagation={toggleTelemetryHud}
                 >
                     <span class="model-pill-icon">{contextIcon}</span>
-                    <span class="model-pill-name">
+                    <span class="model-pill-name" dir="ltr">
                         {formatTokens(contextTotal)} / {formatTokens(contextMax)} ({contextPercent}%)
                         {#if reqLimit !== null && reqLimit !== undefined}
                             · 📊 {reqUsed ?? 0}/{reqLimit}
                         {:else if sessionCalls > 0 || todayCalls > 0}
-                            · 📊 {sessionCalls} reqs
+                            · 📊 {sessionCalls} {$t('hud.reqsShort')}
                         {/if}
                     </span>
                 </button>
@@ -578,7 +582,7 @@
                     <button
                         type="button"
                         class="capsule-model-pill capsule-context-pill {contextHealth} compress-action-tag"
-                        title="فشرده‌سازی هوشمند"
+                        title={$t('composer.compressTitle')}
                         on:click={handleQuickCompress}
                     >🗜️</button>
                 {/if}
@@ -589,11 +593,11 @@
                         type="button" 
                         class="capsule-cwd-pill" 
                         id="capsule-cwd-pill" 
-                        title="انتخاب دایرکتوری کاری (CWD)"
+                        title={$t('composer.cwdTitle')}
                         on:click|stopPropagation={toggleCwdMenu}
                     >
                         <span>📁</span>
-                        <span class="cwd-name">{displayCwd}</span>
+                        <span class="cwd-name"><bdi>{displayCwd}</bdi></span>
                         <span>▾</span>
                     </button>
 
@@ -601,7 +605,7 @@
                         <div class="cwd-dropdown-menu" role="menu" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
                             {#if $projectFoldersStore.length === 0}
                                 <div style="padding: 8px 10px; font-size: 11px; color: var(--hermes-text-muted);">
-                                    در حال بارگذاری پوشه‌ها...
+                                    {$t('composer.loadingFolders')}
                                 </div>
                             {:else}
                                 {#each $projectFoldersStore as folder}
@@ -611,7 +615,7 @@
                                         on:click={() => selectFolder(folder.path)}
                                     >
                                         <span>{folder.isRoot ? '🏠' : '📁'}</span>
-                                        <span>{folder.name}</span>
+                                        <span><bdi>{folder.name}</bdi></span>
                                         {#if $currentCwdStore === folder.path}
                                             <span style="margin-inline-start: auto; color: var(--hermes-gold);">✓</span>
                                         {/if}
@@ -627,7 +631,7 @@
                     type="button" 
                     class="capsule-tool-btn capsule-attach-btn" 
                     id="btn-capsule-attach" 
-                    title="افزودن فایل یا تصویر به گفتگو (Attach File/Image)"
+                    title={$t('composer.attachTitle')}
                     on:click={pickAttachment}
                 >＋</button>
 
@@ -636,7 +640,7 @@
                     type="button" 
                     class="capsule-tool-btn capsule-new-chat-btn" 
                     id="btn-capsule-new" 
-                    title="شروع گفتگوی تازه (New Chat)"
+                    title={$t('composer.newChatTitle')}
                     on:click={handleNewChat}
                 >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle;">
@@ -651,7 +655,7 @@
                     type="button" 
                     class="capsule-tool-btn" 
                     id="btn-capsule-clear" 
-                    title="پاک‌کردن سابقه گفتگو (Clear)"
+                    title={$t('composer.clearTitle')}
                     on:click={handleClearChat}
                 >🧹</button>
             </div>
@@ -662,14 +666,14 @@
                     <div class="voice-recording-pill">
                         <span class="recording-dot"></span>
                         <span>{formatTimer(recordingSeconds)}</span>
-                        <button type="button" on:click={stopVoiceRecording} style="background:none; border:none; color:#ef4444; cursor:pointer;" title="اتمام ضبط">■</button>
+                        <button type="button" on:click={stopVoiceRecording} style="background:none; border:none; color:#ef4444; cursor:pointer;" title={$t('composer.stopRecTitle')}>■</button>
                     </div>
                 {:else}
                     <button 
                         type="button" 
                         class="capsule-mic-btn" 
                         id="btn-capsule-mic" 
-                        title="ورودی صوتی (Voice Note)"
+                        title={$t('composer.voiceTitle')}
                         on:click={toggleVoiceRecording}
                     >🎙️</button>
                 {/if}
@@ -677,12 +681,12 @@
                 {#if $isStreaming}
                     <span class="capsule-timer" id="capsule-timer">{formatTimer(streamingSeconds)}</span>
                 {/if}
-                <span class="capsule-enter-hint">Enter ↵</span>
+                <span class="capsule-enter-hint">{$t('composer.enterHint')}</span>
                 <button
                     type="button"
                     class="capsule-action-btn {$isStreaming ? 'streaming' : ''}"
                     id="btn-capsule-action"
-                    title={$isStreaming ? 'توقف پاسخ (Stop)' : 'ارسال پیام (Enter)'}
+                    title={$isStreaming ? $t('composer.stop') : $t('composer.send')}
                     on:click={handleActionClick}
                 >
                     <span class="action-icon" id="capsule-action-icon">
@@ -695,17 +699,17 @@
 
     <!-- Global Bottom Status Bar -->
     <footer class="capsule-footer-bar">
-        <span class="footer-left" id="footer-left-status">
+        <span class="footer-left" id="footer-left-status" dir="ltr">
             {#if $isStreaming}
-                Thinking · {streamingSeconds}s
+                {$t('status.thinking')} · {streamingSeconds}s
             {:else}
                 HERMES / v{$appVersion}
             {/if}
         </span>
-        <span class="footer-center">محلی. مستقل. تحت کنترل شما.</span>
+        <span class="footer-center">{$t('footer.tagline')}</span>
         <span class="footer-right" id="footer-right-status">
             <span class="footer-dot {$isConnected ? 'connected' : 'disconnected'}"></span>
-            <span id="footer-right-text">{$isConnected ? 'Local CLI connected' : 'Disconnected'}</span>
+            <span id="footer-right-text">{$isConnected ? $t('composer.connectedFooter') : $t('composer.disconnectedFooter')}</span>
         </span>
     </footer>
 </div>

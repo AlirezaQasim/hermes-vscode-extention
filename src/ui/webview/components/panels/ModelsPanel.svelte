@@ -12,8 +12,17 @@
         applyModelConfig,
         applyReasoningEffort
     } from '../../state/modelStore';
-    import { postToHost, autoApproveSetting, cwdSetting, agentActivity, showToast } from '../../state/uiStore';
-    import { locale, t } from '../../i18n';
+    import {
+        postToHost,
+        autoApproveSetting,
+        autoSyncOnStartupSetting,
+        cwdSetting,
+        agentActivity,
+        catalogSyncStore,
+        systemStatusStore,
+        showToast
+    } from '../../state/uiStore';
+    import { locale, tStore as t } from '../../i18n';
 
     let modelFilter = 'all';
     let providerSearch = '';
@@ -30,27 +39,30 @@
     $: topProviders = filteredProviders.filter((p, idx) => (p.isTopPriority !== undefined ? p.isTopPriority : idx < 20));
     $: moreProviders = filteredProviders.filter((p, idx) => (p.isTopPriority !== undefined ? !p.isTopPriority : idx >= 20));
 
-    function keyBadgeInfo(prov) {
+    function keyBadgeInfo(prov, translate) {
         const st = prov?.keyStatus || (prov?.hasKey ? 'unverified' : 'missing');
-        if (st === 'valid') return { cls: 'valid', text: '✓ معتبر' };
-        if (st === 'invalid') return { cls: 'invalid', text: '✗ نامعتبر' };
-        if (st === 'oauth') return { cls: 'oauth', text: '🔐 OAuth' };
-        if (st === 'local') return { cls: 'local', text: '🖥️ محلی' };
-        if (st === 'unverified') return { cls: 'unverified', text: '⚡ کلید ثبت' };
-        if (st === 'offline') return { cls: 'offline', text: 'آفلاین' };
-        return { cls: 'missing', text: 'بدون کلید' };
+        if (st === 'valid') return { cls: 'valid', text: `✓ ${translate('models.key.valid')}` };
+        if (st === 'invalid') return { cls: 'invalid', text: `✗ ${translate('models.key.invalid')}` };
+        if (st === 'oauth') return { cls: 'oauth', text: `🔐 ${translate('models.key.oauth')}` };
+        if (st === 'local') return { cls: 'local', text: `🖥️ ${translate('models.key.local')}` };
+        if (st === 'unverified') return { cls: 'unverified', text: `⚡ ${translate('models.key.unverified')}` };
+        if (st === 'offline') return { cls: 'offline', text: translate('models.key.offline') };
+        return { cls: 'missing', text: translate('models.key.missing') };
     }
 
     $: availableModels = (activeProvider?.models || []).filter((m) => {
         if (modelFilter === 'all') return true;
-        if (modelFilter === 'free') return m.tag.toLowerCase().includes('free') || m.id.toLowerCase().includes(':free') || m.name.toLowerCase().includes('free');
-        if (modelFilter === 'top') return m.tag.toLowerCase().includes('top') || m.tag.toLowerCase().includes('recommended');
-        if (modelFilter === 'fast') return m.tag.toLowerCase().includes('fast');
+        const tagLower = (m.tag || '').toLowerCase();
+        const idLower = (m.id || '').toLowerCase();
+        const nameLower = (m.name || '').toLowerCase();
+        if (modelFilter === 'free') return tagLower.includes('free') || idLower.includes(':free') || nameLower.includes('free');
+        if (modelFilter === 'top') return tagLower.includes('top') || tagLower.includes('recommended');
+        if (modelFilter === 'fast') return tagLower.includes('fast');
         return true;
     });
 
     // Auto-select first available model if current selection is not in the filtered list
-    $: if (availableModels.length > 0 && !availableModels.some(m => m.id === $selectedModelId)) {
+    $: if (availableModels.length > 0 && !availableModels.some((m) => m.id === $selectedModelId)) {
         $selectedModelId = availableModels[0].id;
     }
 
@@ -68,11 +80,7 @@
         $selectedProviderId = pid;
         const prov = providers.find((p) => p.id === pid);
         if (prov) {
-            if (prov.models && prov.models.length > 0) {
-                $selectedModelId = prov.models[0]?.id || '';
-            } else {
-                $selectedModelId = '';
-            }
+            $selectedModelId = prov.models && prov.models.length > 0 ? (prov.models[0]?.id || '') : '';
             if (pid === current.provider && current.baseUrl && !current.baseUrl.includes('openrouter.ai')) {
                 $baseUrlInput = current.baseUrl;
             } else {
@@ -82,26 +90,20 @@
         $apiKeyInput = '';
     }
 
-    function handleProviderChange(e) {
-        selectProviderById(e.target.value);
-    }
-
-    const effortLabels = {
-        minimal: '1. minimal (حداقل تفکر - سریع‌ترین پاسخ)',
-        low: '2. low (تفکر کوتاه - وظایف سبک و سریع)',
-        medium: '3. medium (استدلال متعادل)',
-        high: '4. high (استدلال عمیق و استاندارد - توصیه شده)',
-        xhigh: '5. xhigh (استدلال بسیار عمیق برای تحلیل پیچیده)',
-        max: '6. max (حداکثر توان استدلال مدل)',
-        ultra: '7. ultra (استدلال بی‌نهایت - سخت‌ترین الگوریتم‌ها)'
-    };
+    const effortKeys = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
     $: activeModelObj = activeProvider?.models?.find((m) => m.id === $selectedModelId);
-    $: isReasoningSupported = activeModelObj ? (activeModelObj.reasoning !== false) : true;
+    $: isReasoningSupported = activeModelObj ? activeModelObj.reasoning !== false : true;
     $: isReasoningMandatory = activeModelObj?.reasoningMandatory === true;
-    $: rawEfforts = activeModelObj?.reasoningEfforts && activeModelObj.reasoningEfforts.length > 0 
-        ? activeModelObj.reasoningEfforts 
-        : ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+    $: rawEfforts = activeModelObj?.reasoningEfforts && activeModelObj.reasoningEfforts.length > 0
+        ? activeModelObj.reasoningEfforts
+        : effortKeys;
+
+    function effortLabel(eff, translate) {
+        const key = `models.effort.${eff}`;
+        const val = translate(key);
+        return val === key ? eff : val;
+    }
 
     function handleReasoningEffortChange(e) {
         const val = e.target.value;
@@ -112,7 +114,7 @@
     function handleSaveConfig() {
         const finalModel = $isCustomModel ? $customModelId.trim() : $selectedModelId;
         if (!finalModel) {
-            showToast('Please select or enter a model name');
+            showToast($t('models.selectModelToast'));
             return;
         }
         applyModelConfig($selectedProviderId, finalModel, $apiKeyInput, $baseUrlInput, $selectedReasoningEffort);
@@ -124,11 +126,11 @@
         isReconnecting = true;
         $agentActivity = {
             state: 'tool',
-            label: 'Connecting...',
+            label: $t('status.connecting'),
             detail: 'Hermes ACP'
         };
         postToHost({ type: 'reconnect' });
-        showToast(t('settings.reconnecting'));
+        showToast($t('settings.reconnecting'));
         setTimeout(() => {
             isReconnecting = false;
         }, 2500);
@@ -136,53 +138,78 @@
 
     function handleRunSetup() {
         postToHost({ type: 'runSetupTerminal' });
-        showToast('Launched "hermes setup" in terminal');
+        showToast($t('models.setupToast'));
     }
 
     function toggleAutoApprove() {
         const next = !$autoApproveSetting;
         $autoApproveSetting = next;
         postToHost({ type: 'updateSetting', key: 'autoApprovePermissions', value: next });
-        showToast(next ? 'Auto-Approve Enabled' : 'Auto-Approve Disabled');
+        showToast($t(next ? 'cmd.approve.enabled' : 'cmd.approve.disabled'));
     }
 
-    function toggleLanguage() {
-        $locale = $locale === 'fa' ? 'en' : 'fa';
+    function toggleAutoSyncOnStartup() {
+        const next = !$autoSyncOnStartupSetting;
+        $autoSyncOnStartupSetting = next;
+        postToHost({ type: 'updateSetting', key: 'autoSyncOnStartup', value: next });
     }
 
-    function handleRefreshModels() {
-        postToHost({ type: 'syncCatalog', forceRefresh: true });
-        showToast('🔄 در حال همگام‌سازی زنده اپراتورها، مدل‌ها و کلیدهای API...');
+    function setLanguage(next) {
+        if ($locale === next) return;
+        $locale = next;
+        postToHost({ type: 'updateSetting', key: 'language', value: next });
+    }
+
+    function handleEnvSync() {
+        postToHost({ type: 'syncCatalog', forceRefresh: true, source: 'manual' });
+        postToHost({ type: 'refreshSystemStatus' });
+        showToast($t('models.syncToast'));
+    }
+
+    function formatLastSynced(ts, loc, neverLabel) {
+        if (!ts) return neverLabel;
+        try {
+            return new Date(ts).toLocaleTimeString(loc === 'fa' ? 'fa-IR' : 'en-US', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            });
+        } catch {
+            return new Date(ts).toLocaleTimeString();
+        }
     }
 </script>
 
 <div class="panel-container models-panel">
     <div class="panel-header">
-        <h3>{t('models.title')}</h3>
-        <p class="panel-desc">{t('models.desc')}</p>
+        <h3>{$t('models.title')}</h3>
+        <p class="panel-desc">{$t('models.desc')}</p>
     </div>
 
     <!-- Active Model Card -->
     <div class="active-model-card obsidian-card">
-        <div class="card-tag">{t('models.activeTag')}</div>
-        <div class="active-model-title">
-            {current.model ? current.model.split('/').pop()?.replace(/:free$/i, '') : 'None Selected'}
+        <div class="card-tag">{$t('models.activeTag')}</div>
+        <div class="active-model-title" dir="ltr">
+            <bdi>{current.model ? current.model.split('/').pop()?.replace(/:free$/i, '') : '—'}</bdi>
         </div>
         <div class="active-model-provider">
-            {t('models.operatorLabel')} {current.provider.toUpperCase()} · 🧠 استدلال: {current.reasoningEffort || $selectedReasoningEffort || 'high'}
+            <span>{$t('models.operatorLabel')}</span>
+            <bdi dir="ltr">{(current.provider || '').toUpperCase()}</bdi>
+            <span>· 🧠 {$t('models.reasoningLabel')}:</span>
+            <bdi dir="ltr">{current.reasoningEffort || $selectedReasoningEffort || 'high'}</bdi>
         </div>
-        <div class="active-model-status">✓ Ready</div>
+        <div class="active-model-status">✓ {$t('models.readyStatus')}</div>
     </div>
 
     <!-- Configuration Form -->
     <div class="config-form-card obsidian-card">
-        <h4>{t('models.title')}</h4>
+        <h4>{$t('models.title')}</h4>
 
         <!-- Step 1: Provider / Operator (Top 20 Prioritized + Scrollable Catalog) -->
         <div class="form-group">
             <div class="label-row">
-                <label for="provider-search-input">{t('models.operatorLabel')}</label>
-                <span class="model-count-label">({providers.length} اپراتور)</span>
+                <label for="provider-search-input">{$t('models.operatorLabel')}</label>
+                <span class="model-count-label">({$t('models.operatorCount', { count: providers.length })})</span>
             </div>
             <div class="provider-picker-shell">
                 <div class="provider-picker-topbar">
@@ -191,35 +218,39 @@
                         type="text"
                         class="provider-search-input"
                         bind:value={providerSearch}
-                        placeholder={t('models.searchProviders')}
+                        placeholder={$t('models.searchProviders')}
                     />
                     <button
                         type="button"
                         class="btn-live-sync"
-                        on:click={handleRefreshModels}
-                        title={t('sync.refreshBtn')}
-                    >🔄 بروزرسانی</button>
+                        on:click={handleEnvSync}
+                        disabled={$catalogSyncStore.syncing}
+                        title={$t('sync.refreshBtn')}
+                    >
+                        <span class={$catalogSyncStore.syncing ? 'spinning' : ''}>↻</span>
+                        <span>{$t('sync.refreshBtn')}</span>
+                    </button>
                 </div>
-                <div class="provider-scroll-list" id="select-provider" role="listbox" aria-label={t('models.operatorLabel')}>
+                <div class="provider-scroll-list" id="select-provider" role="listbox" aria-label={$t('models.operatorLabel')}>
                     {#if topProviders.length > 0}
                         <div class="provider-section-divider">
-                            <span>★ {t('models.topOperators')}</span>
-                            <span>{topProviders.length}</span>
+                            <span>★ {$t('models.topOperators')}</span>
+                            <span dir="ltr">{topProviders.length}</span>
                         </div>
                         {#each topProviders as prov (prov.id)}
-                            {@const badge = keyBadgeInfo(prov)}
+                            {@const badge = keyBadgeInfo(prov, $t)}
                             <button
                                 type="button"
                                 class="provider-option-row {$selectedProviderId === prov.id ? 'active' : ''}"
                                 on:click={() => selectProviderById(prov.id)}
                             >
                                 <div class="provider-row-main">
-                                    <span class="provider-row-title">#{prov.rank || '•'} {prov.name}</span>
+                                    <span class="provider-row-title"><bdi dir="ltr">#{prov.rank || '•'}</bdi> <bdi>{prov.name}</bdi></span>
                                     <span class="provider-row-meta">
-                                        <span>{prov.id}</span>
-                                        <span>· {prov.models?.length || 0} مدل</span>
+                                        <span dir="ltr">{prov.id}</span>
+                                        <span>· {$t('models.modelsCount', { count: prov.models?.length || 0 })}</span>
                                         {#if prov.usageCount > 0}
-                                            <span>· {prov.usageCount} نشست</span>
+                                            <span>· {$t('models.sessionsCount', { count: prov.usageCount })}</span>
                                         {/if}
                                     </span>
                                 </div>
@@ -231,21 +262,21 @@
                     {/if}
                     {#if moreProviders.length > 0}
                         <div class="provider-section-divider">
-                            <span>↓ {t('models.moreOperators')}</span>
-                            <span>{moreProviders.length}</span>
+                            <span>↓ {$t('models.moreOperators')}</span>
+                            <span dir="ltr">{moreProviders.length}</span>
                         </div>
                         {#each moreProviders as prov (prov.id)}
-                            {@const badge = keyBadgeInfo(prov)}
+                            {@const badge = keyBadgeInfo(prov, $t)}
                             <button
                                 type="button"
                                 class="provider-option-row {$selectedProviderId === prov.id ? 'active' : ''}"
                                 on:click={() => selectProviderById(prov.id)}
                             >
                                 <div class="provider-row-main">
-                                    <span class="provider-row-title">#{prov.rank || '•'} {prov.name}</span>
+                                    <span class="provider-row-title"><bdi dir="ltr">#{prov.rank || '•'}</bdi> <bdi>{prov.name}</bdi></span>
                                     <span class="provider-row-meta">
-                                        <span>{prov.id}</span>
-                                        <span>· {prov.models?.length || 0} مدل</span>
+                                        <span dir="ltr">{prov.id}</span>
+                                        <span>· {$t('models.modelsCount', { count: prov.models?.length || 0 })}</span>
                                     </span>
                                 </div>
                                 <div class="provider-row-badges">
@@ -261,54 +292,63 @@
         <!-- Step 2: API Key -->
         <div class="form-group">
             <div class="label-row">
-                <label for="input-api-key">{t('models.apiKeyLabel')}</label>
+                <label for="input-api-key">{$t('models.apiKeyLabel')}</label>
                 {#if activeProvider}
-                    {@const activeBadge = keyBadgeInfo(activeProvider)}
+                    {@const activeBadge = keyBadgeInfo(activeProvider, $t)}
                     <span class="key-badge {activeBadge.cls}">
-                        {activeBadge.text} {activeProvider.keyMasked ? `(${activeProvider.keyMasked})` : ''} {activeProvider.keyDetail ? `— ${activeProvider.keyDetail}` : ''}
+                        {activeBadge.text}
+                        {#if activeProvider.keyMasked}
+                            <bdi dir="ltr">({activeProvider.keyMasked})</bdi>
+                        {/if}
+                        {#if activeProvider.keyDetail}
+                            — <bdi>{activeProvider.keyDetail}</bdi>
+                        {/if}
                     </span>
                 {:else}
-                    <span class="key-status-tag">⚠️ No key set</span>
+                    <span class="key-status-tag">⚠️ {$t('models.noKey')}</span>
                 {/if}
             </div>
             <div class="input-with-button">
                 {#if $isKeyVisible}
-                    <input 
-                        type="text" 
-                        id="input-api-key" 
+                    <input
+                        type="text"
+                        id="input-api-key"
+                        dir="ltr"
                         bind:value={$apiKeyInput}
-                        class="form-input" 
-                        placeholder="Enter API Key (leave empty to keep existing)"
+                        class="form-input"
+                        placeholder={$t('models.apiKeyPlaceholder')}
                     />
                 {:else}
-                    <input 
-                        type="password" 
-                        id="input-api-key" 
+                    <input
+                        type="password"
+                        id="input-api-key"
+                        dir="ltr"
                         bind:value={$apiKeyInput}
-                        class="form-input" 
-                        placeholder="Enter API Key (leave empty to keep existing)"
+                        class="form-input"
+                        placeholder={$t('models.apiKeyPlaceholder')}
                     />
                 {/if}
-                <button 
-                    type="button" 
-                    class="btn-toggle" 
-                    on:click={() => $isKeyVisible = !$isKeyVisible}
-                    title="Show/Hide Key"
+                <button
+                    type="button"
+                    class="btn-toggle"
+                    on:click={() => ($isKeyVisible = !$isKeyVisible)}
+                    title={$t('models.showHideKey')}
                 >
                     {$isKeyVisible ? '🙈' : '👁️'}
                 </button>
             </div>
-            <span class="form-help">{t('models.apiKeySaved')}</span>
+            <span class="form-help">{$t('models.apiKeySaved')}</span>
         </div>
 
         <!-- Base URL (Optional) -->
         <div class="form-group">
-            <label for="input-base-url"><span dir="ltr">Base URL (Optional):</span></label>
-            <input 
-                type="text" 
-                id="input-base-url" 
-                bind:value={$baseUrlInput} 
-                class="form-input" 
+            <label for="input-base-url">{$t('models.baseUrlLabel')}</label>
+            <input
+                type="text"
+                id="input-base-url"
+                dir="ltr"
+                bind:value={$baseUrlInput}
+                class="form-input"
                 placeholder="https://api.example.com/v1"
             />
         </div>
@@ -316,48 +356,30 @@
         <!-- Step 3: Model Selection -->
         <div class="form-group">
             <div class="label-row">
-                <label for="select-model">{t('models.modelLabel')}</label>
-                <div style="display: inline-flex; align-items: center; gap: 6px;">
-                    <span class="model-count-label">({availableModels.length} models)</span>
-                    <button 
-                        type="button" 
-                        class="btn-icon-subtle" 
-                        title="بروزرسانی زنده لیست مدل‌ها از هرمس" 
-                        on:click={handleRefreshModels}
-                        style="background: none; border: none; cursor: pointer; font-size: 12px; opacity: 0.85; padding: 0 2px;"
-                    >🔄</button>
+                <label for="select-model">{$t('models.modelLabel')}</label>
+                <div class="inline-meta-group">
+                    <span class="model-count-label">({$t('models.modelsCount', { count: availableModels.length })})</span>
+                    <button
+                        type="button"
+                        class="btn-icon-subtle"
+                        title={$t('models.refreshModelsTitle')}
+                        on:click={handleEnvSync}
+                        disabled={$catalogSyncStore.syncing}
+                    >
+                        <span class={$catalogSyncStore.syncing ? 'spinning' : ''}>↻</span>
+                    </button>
                 </div>
             </div>
 
             <div class="filter-chips">
-                <button 
-                    type="button" 
-                    class="chip {modelFilter === 'all' ? 'active' : ''}" 
-                    on:click={() => modelFilter = 'all'}
-                >All</button>
-                <button 
-                    type="button" 
-                    class="chip {modelFilter === 'free' ? 'active' : ''}" 
-                    on:click={() => modelFilter = 'free'}
-                >Free Tier</button>
-                <button 
-                    type="button" 
-                    class="chip {modelFilter === 'top' ? 'active' : ''}" 
-                    on:click={() => modelFilter = 'top'}
-                >Top Rated</button>
-                <button 
-                    type="button" 
-                    class="chip {modelFilter === 'fast' ? 'active' : ''}" 
-                    on:click={() => modelFilter = 'fast'}
-                >Fast</button>
+                <button type="button" class="chip {modelFilter === 'all' ? 'active' : ''}" on:click={() => (modelFilter = 'all')}>{$t('models.filter.all')}</button>
+                <button type="button" class="chip {modelFilter === 'free' ? 'active' : ''}" on:click={() => (modelFilter = 'free')}>{$t('models.filter.free')}</button>
+                <button type="button" class="chip {modelFilter === 'top' ? 'active' : ''}" on:click={() => (modelFilter = 'top')}>{$t('models.filter.top')}</button>
+                <button type="button" class="chip {modelFilter === 'fast' ? 'active' : ''}" on:click={() => (modelFilter = 'fast')}>{$t('models.filter.fast')}</button>
             </div>
 
             {#if !$isCustomModel}
-                <select 
-                    id="select-model" 
-                    class="form-select" 
-                    bind:value={$selectedModelId}
-                >
+                <select id="select-model" class="form-select" dir="ltr" bind:value={$selectedModelId}>
                     {#each availableModels as m (m.id)}
                         <option value={m.id}>
                             [{m.tag}] {m.name}
@@ -368,134 +390,228 @@
 
             <div class="custom-model-toggle">
                 <label class="checkbox-label">
-                    <input type="checkbox" bind:checked={$isCustomModel}> {t('models.customCheck')}
+                    <input type="checkbox" bind:checked={$isCustomModel} /> {$t('models.customCheck')}
                 </label>
                 {#if $isCustomModel}
-                    <input 
-                        type="text" 
-                        bind:value={$customModelId} 
-                        class="form-input" 
-                        placeholder="e.g. nvidia/nemotron-3-ultra-550b-a55b:free" 
+                    <input
+                        type="text"
+                        dir="ltr"
+                        bind:value={$customModelId}
+                        class="form-input"
+                        placeholder={$t('models.customPlaceholder')}
                         style="margin-top: 6px;"
                     />
                 {/if}
             </div>
         </div>
 
-        <!-- Step 4: Reasoning Effort (گزینه ۴۱ در CLI hermes model) -->
-        <div class="form-group" style="margin-top: 14px; border-top: 1px solid var(--hermes-border); padding-top: 12px;">
+        <!-- Step 4: Reasoning Effort -->
+        <div class="form-group form-group-divider">
             <div class="label-row">
-                <label for="select-reasoning">🧠 سطح تفکر و استدلال مدل (Reasoning Effort)</label>
-                <span class="key-status-tag" style="color: var(--hermes-gold);">گزینه ۴۱ CLI</span>
+                <label for="select-reasoning">🧠 {$t('models.reasoningLabel')}</label>
+                <span class="key-status-tag accent-tag">{$t('models.reasoningTag')}</span>
             </div>
-            <select 
-                id="select-reasoning" 
-                class="form-select" 
-                value={$selectedReasoningEffort} 
+            <select
+                id="select-reasoning"
+                class="form-select"
+                value={$selectedReasoningEffort}
                 on:change={handleReasoningEffortChange}
                 disabled={!isReasoningSupported}
             >
                 {#if !isReasoningSupported}
-                    <option value="none">غیرفعال (این مدل از تفکر و استدلال پشتیبانی نمی‌کند)</option>
+                    <option value="none">{$t('models.reasoningUnsupported')}</option>
                 {:else}
-                    {#each rawEfforts.filter(e => !isReasoningMandatory || e !== 'none') as eff}
-                        <option value={eff}>{effortLabels[eff] || eff}</option>
+                    {#each rawEfforts.filter((e) => !isReasoningMandatory || e !== 'none') as eff}
+                        <option value={eff}>{effortLabel(eff, $t)}</option>
                     {/each}
                     {#if !isReasoningMandatory}
-                        <option value="none">Disable reasoning (غیرفعال‌سازی تفکر / بدون تگ think)</option>
-                        <option value="default">Default / Skip (تنظیم پیش‌فرض سیستم)</option>
+                        <option value="none">{$t('models.reasoningDisable')}</option>
+                        <option value="default">{$t('models.reasoningDefault')}</option>
                     {/if}
                 {/if}
             </select>
-            <span class="form-help">این گزینه مستقیماً به پروتکل ACP و تنظیمات config.yaml متصل است و عمق تفکر مدل‌های استدلالی (مانند Nemotron Ultra، DeepSeek R1، و Claude Thinking) را در پاسخ‌دهی کنترل می‌کند.</span>
+            <span class="form-help">{$t('models.reasoningHelp')}</span>
         </div>
 
         <div class="form-actions">
             <button type="button" class="btn-apply-config" on:click={handleSaveConfig}>
-                🚀 {t('models.applyBtn')}
+                🚀 {$t('models.applyBtn')}
             </button>
         </div>
     </div>
 
-    <!-- Integrated Settings & Recovery Card -->
+    <!-- Integrated Settings, Environment Sync & System Status Card -->
     <div class="settings-card obsidian-card" style="margin-top: 20px;">
         <div class="card-section-header">
             <span class="section-icon">⚙️</span>
             <div class="section-title-wrap">
-                <span class="section-title">{t('settings.title')}</span>
-                <p class="section-desc">{t('settings.desc')}</p>
+                <span class="section-title">{$t('settings.title')}</span>
+                <p class="section-desc">{$t('settings.desc')}</p>
             </div>
         </div>
 
-        <div class="setting-actions-grid" style="margin-top: 12px;">
-            <button 
-                type="button" 
-                class="btn-setting-action {isReconnecting ? 'action-loading' : ''}" 
+        <!-- Explicit Environment Sync (CLI / GUI / VS Code) -->
+        <div class="env-sync-card">
+            <div class="env-sync-header">
+                <span class="setting-name">⇄ {$t('settings.envSyncTitle')}</span>
+                <span class="env-sync-meta">
+                    {$t('settings.lastSynced')}
+                    <bdi dir="ltr">{formatLastSynced($catalogSyncStore.lastSyncedAt, $locale, $t('settings.neverSynced'))}</bdi>
+                </span>
+            </div>
+            <p class="setting-desc">{$t('settings.envSyncDesc')}</p>
+            <button
+                type="button"
+                class="btn-setting-action {$catalogSyncStore.syncing ? 'action-loading' : ''}"
+                on:click={handleEnvSync}
+                disabled={$catalogSyncStore.syncing}
+            >
+                <span class="btn-icon {$catalogSyncStore.syncing ? 'spinning' : ''}">↻</span>
+                <div class="btn-text-wrap">
+                    <span class="btn-main-label">
+                        {$catalogSyncStore.syncing ? $t('settings.envSyncRunning') : $t('settings.envSyncBtn')}
+                    </span>
+                    {#if $catalogSyncStore.syncing && $catalogSyncStore.stageKey}
+                        <span class="btn-sub-label">{$t($catalogSyncStore.stageKey)}</span>
+                    {/if}
+                </div>
+            </button>
+        </div>
+
+        <!-- Auto-Sync on Startup Toggle -->
+        <div class="setting-row setting-divider">
+            <div class="setting-info">
+                <span class="setting-name">{$t('settings.autoSyncLabel')}</span>
+                <span class="setting-desc">{$t('settings.autoSyncDesc')}</span>
+            </div>
+            <label class="switch">
+                <input type="checkbox" checked={$autoSyncOnStartupSetting} on:change={toggleAutoSyncOnStartup} />
+                <span class="slider round"></span>
+            </label>
+        </div>
+
+        <div class="setting-actions-grid" style="margin-top: 8px;">
+            <button
+                type="button"
+                class="btn-setting-action {isReconnecting ? 'action-loading' : ''}"
                 on:click={handleReconnect}
                 disabled={isReconnecting}
             >
                 <span class="btn-icon {isReconnecting ? 'spinning' : ''}">↻</span>
                 <div class="btn-text-wrap">
                     <span class="btn-main-label">
-                        {isReconnecting ? t('settings.reconnecting') : t('models.reconnectBtn')}
+                        {isReconnecting ? $t('settings.reconnecting') : $t('models.reconnectBtn')}
                     </span>
-                    <span class="btn-sub-label">بازیابی سریع اتصال با کلاینت محلی</span>
+                    <span class="btn-sub-label">{$t('settings.reconnectSub')}</span>
                 </div>
             </button>
 
             <button type="button" class="btn-setting-action" on:click={handleRunSetup}>
                 <span class="btn-icon">⚙️</span>
                 <div class="btn-text-wrap">
-                    <span class="btn-main-label">{t('models.terminalSetupBtn')}</span>
-                    <span class="btn-sub-label">پیکربندی کلیدها در ترمینال</span>
+                    <span class="btn-main-label">{$t('models.terminalSetupBtn')}</span>
+                    <span class="btn-sub-label">{$t('settings.setupSub')}</span>
                 </div>
             </button>
         </div>
 
         <!-- Auto-Approve Permissions -->
-        <div class="setting-row" style="margin-top: 14px; border-top: 1px solid var(--hermes-border); padding-top: 12px;">
+        <div class="setting-row setting-divider">
             <div class="setting-info">
-                <span class="setting-name">{t('models.autoApprove')}</span>
-                <span class="setting-desc">{t('models.autoApproveDesc')}</span>
+                <span class="setting-name">{$t('models.autoApprove')}</span>
+                <span class="setting-desc">{$t('models.autoApproveDesc')}</span>
             </div>
             <label class="switch">
-                <input type="checkbox" checked={$autoApproveSetting} on:change={toggleAutoApprove}>
+                <input type="checkbox" checked={$autoApproveSetting} on:change={toggleAutoApprove} />
                 <span class="slider round"></span>
             </label>
         </div>
 
         <!-- Language Switcher Capsule -->
-        <div class="setting-row" style="margin-top: 12px; border-top: 1px solid var(--hermes-border); padding-top: 12px;">
+        <div class="setting-row setting-divider">
             <div class="setting-info">
-                <span class="setting-name">{t('models.langLabel')}</span>
-                <span class="setting-desc">تغییر جهت و زبان افزونه بین فارسی و انگلیسی</span>
+                <span class="setting-name">{$t('models.langLabel')}</span>
+                <span class="setting-desc">{$t('models.langDesc')}</span>
             </div>
             <div class="lang-capsule-toggle">
-                <button 
-                    type="button" 
-                    class="lang-pill {$locale === 'fa' ? 'active' : ''}" 
-                    on:click={() => { if ($locale !== 'fa') toggleLanguage(); }}
+                <button
+                    type="button"
+                    class="lang-pill {$locale === 'fa' ? 'active' : ''}"
+                    on:click={() => setLanguage('fa')}
                 >
-                    فارسی (RTL)
+                    {$t('models.langFa')}
                 </button>
-                <button 
-                    type="button" 
-                    class="lang-pill {$locale === 'en' ? 'active' : ''}" 
-                    on:click={() => { if ($locale !== 'en') toggleLanguage(); }}
+                <button
+                    type="button"
+                    class="lang-pill {$locale === 'en' ? 'active' : ''}"
+                    on:click={() => setLanguage('en')}
                 >
-                    English (LTR)
+                    {$t('models.langEn')}
                 </button>
             </div>
         </div>
 
+        <!-- Hermes Core & Native Tools Status (v1.1.0+) -->
+        {#if $systemStatusStore}
+            <div class="system-status-section setting-divider">
+                <span class="setting-name">🩺 {$t('settings.systemStatusTitle')}</span>
+                <div class="system-status-grid">
+                    <div class="system-status-item">
+                        <span class="status-label">Hermes Core</span>
+                        <span class="status-val" dir="ltr">{$systemStatusStore.hermesVersion || '—'}</span>
+                    </div>
+                    <div class="system-status-item">
+                        <span class="status-label">Config Schema</span>
+                        <span class="status-val" dir="ltr">{$systemStatusStore.configFormat || '—'}</span>
+                    </div>
+                    <div class="system-status-item">
+                        <span class="status-label">ACP Adapter</span>
+                        <span class={$systemStatusStore.acpAvailable ? 'status-dot-ok' : 'status-dot-miss'}>
+                            {$systemStatusStore.acpAvailable ? `● ${$t('settings.statusReady')}` : `○ ${$t('settings.statusMissing')}`}
+                        </span>
+                    </div>
+                    <div class="system-status-item">
+                        <span class="status-label">Chromium</span>
+                        <span class={$systemStatusStore.chromiumAvailable ? 'status-dot-ok' : 'status-dot-miss'}>
+                            {$systemStatusStore.chromiumAvailable ? `● ${$t('settings.statusReady')}` : `○ ${$t('settings.statusMissing')}`}
+                        </span>
+                    </div>
+                    <div class="system-status-item">
+                        <span class="status-label">cua-driver</span>
+                        <span class="status-val" dir="ltr">{$systemStatusStore.cuaDriverVersion || $t('settings.statusMissing')}</span>
+                    </div>
+                    <div class="system-status-item">
+                        <span class="status-label">Node Runtime</span>
+                        <span class="status-val" dir="ltr">{$systemStatusStore.nodeVersion || '—'}</span>
+                    </div>
+                    <div class="system-status-item">
+                        <span class="status-label">anydoc</span>
+                        <span class={$systemStatusStore.anydocReady ? 'status-dot-ok' : 'status-dot-miss'}>
+                            {$systemStatusStore.anydocReady ? `● ${$t('settings.statusReady')}` : `○ ${$t('settings.statusMissing')}`}
+                        </span>
+                    </div>
+                    <div class="system-status-item">
+                        <span class="status-label">nemo-relay</span>
+                        <span class={$systemStatusStore.nemoRelayReady ? 'status-dot-ok' : 'status-dot-miss'}>
+                            {$systemStatusStore.nemoRelayReady ? `● ${$t('settings.statusReady')}` : `○ ${$t('settings.statusMissing')}`}
+                        </span>
+                    </div>
+                    <div class="system-status-item">
+                        <span class="status-label">{$t('tab.plugins')}</span>
+                        <span class="status-val" dir="ltr">{$systemStatusStore.pluginsCount}</span>
+                    </div>
+                </div>
+            </div>
+        {/if}
+
         <div class="env-info-list" style="margin-top: 12px;">
             <div class="env-info-item">
-                <span class="env-info-key">Working Directory (CWD):</span>
-                <code class="env-info-val">{$cwdSetting || 'Workspace Root'}</code>
+                <span class="env-info-key">{$t('settings.cwdLabel')}</span>
+                <code class="env-info-val" dir="ltr">{$cwdSetting || $t('settings.workspaceRoot')}</code>
             </div>
             <div class="env-info-item">
-                <span class="env-info-key">Hermes Config File:</span>
-                <code class="env-info-val">%LOCALAPPDATA%\hermes\config.yaml</code>
+                <span class="env-info-key">{$t('settings.cfgFileLabel')}</span>
+                <code class="env-info-val" dir="ltr">%LOCALAPPDATA%\hermes\config.yaml</code>
             </div>
         </div>
     </div>

@@ -196,7 +196,7 @@ export class HermesACPClient extends EventEmitter {
                             clientInfo: {
                                 name: 'vscode-hermes',
                                 title: 'VS Code Hermes Extension',
-                                version: '1.0.4'
+                                version: '1.0.5'
                             }
                         }, 20000);
 
@@ -794,6 +794,24 @@ export class HermesACPClient extends EventEmitter {
     async listSessions(): Promise<any[]> {
         const response = await this.sendRequest('session/list', {}, 20000);
         return response.sessions || [];
+    }
+
+    /**
+     * Lightweight liveness probe compatible with Hermes v1.1.0+ `acp_adapter/entry.py`
+     * (`_BenignProbeMethodFilter` cleanly answers -32601 for `ping`/`health`/`healthcheck`).
+     */
+    async probeHealth(): Promise<boolean> {
+        if (!this.process || !this.isConnected) return false;
+        try {
+            await this.sendRequest('ping', {}, 5000);
+            return true;
+        } catch (err: any) {
+            const msg = String(err?.message || '');
+            if (msg.includes('-32601') || msg.toLowerCase().includes('method not found')) {
+                return true;
+            }
+            return false;
+        }
     }
 
     async getAvailableModels(_sessionId?: string): Promise<any[]> {

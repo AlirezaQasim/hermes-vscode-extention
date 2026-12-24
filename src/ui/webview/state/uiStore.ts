@@ -1,5 +1,5 @@
 import { writable } from 'svelte/store';
-import type { CatalogSyncState, TabId, WebviewToHostMessage } from '../types';
+import type { CatalogSyncState, PluginInfo, SystemStatusInfo, TabId, WebviewToHostMessage } from '../types';
 
 declare function acquireVsCodeApi(): {
     postMessage(message: any): void;
@@ -28,11 +28,12 @@ export function postToHost(message: WebviewToHostMessage): void {
 export const activeTab = writable<TabId>('chat');
 export const isConnected = writable<boolean>(false);
 export const autoApproveSetting = writable<boolean>(false);
+export const autoSyncOnStartupSetting = writable<boolean>(true);
 export const cwdSetting = writable<string>('');
-export const appVersion = writable<string>('1.0.4');
+export const appVersion = writable<string>('1.0.5');
 
 export interface AgentActivity {
-    state: 'idle' | 'thinking' | 'streaming' | 'tool' | 'writing_skill';
+    state: 'idle' | 'thinking' | 'streaming' | 'tool' | 'writing_skill' | 'syncing';
     label: string;
     detail?: string;
 }
@@ -71,8 +72,12 @@ export const toastStore = writable<string | null>(null);
 export const voiceTranscriptStore = writable<{ text: string; timestamp: number } | null>(null);
 export const catalogSyncStore = writable<CatalogSyncState>({
     syncing: false,
-    stage: ''
+    stage: '',
+    stageKey: '',
+    blocking: false
 });
+export const pluginsListStore = writable<PluginInfo[]>([]);
+export const systemStatusStore = writable<SystemStatusInfo | null>(null);
 
 let toastTimer: any = null;
 export function showToast(message: string, duration: number = 2800): void {

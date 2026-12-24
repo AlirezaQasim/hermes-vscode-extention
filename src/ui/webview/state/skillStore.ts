@@ -5,13 +5,29 @@ import { sendUserPrompt } from './chatStore';
 
 export const skillsList = writable<SkillInfo[]>([]);
 export const skillSearch = writable<string>('');
+export const skillEditorContentStore = writable<{ skillPath: string; description: string; body: string; timestamp: number } | null>(null);
 
 export function useSkill(skill: SkillInfo): void {
     activeTab.set('chat');
-    // Prompt the agent with the skill instruction
     sendUserPrompt(`Use the skill "${skill.name}" from ${skill.category}: Please apply its instructions.`);
 }
 
 export function refreshSkills(): void {
-    postToHost({ type: 'refreshData' });
+    postToHost({ type: 'refreshSkills' });
+}
+
+export function readSkillForEdit(skillPath: string): void {
+    postToHost({ type: 'readSkill', skillPath });
+}
+
+export function createCustomSkill(name: string, category: string, description: string, body: string): void {
+    postToHost({ type: 'createSkill', name, category, description, body });
+}
+
+export function updateCustomSkill(skillPath: string, description: string, body: string): void {
+    postToHost({ type: 'updateSkill', skillPath, description, body });
+}
+
+export function deleteCustomSkill(skillPath: string): void {
+    postToHost({ type: 'deleteSkill', skillPath });
 }

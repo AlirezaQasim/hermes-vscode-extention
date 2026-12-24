@@ -14,8 +14,9 @@ import { FileSystemHandler } from './handlers/fileSystemHandler';
 import { TerminalHandler } from './handlers/terminalHandler';
 import { Logger } from './utils/logger';
 import { getHermesSafeCwd } from './utils/hermesPaths';
-import { ConfigService, SessionService, SkillService } from './services';
+import { ConfigService, PluginService, SessionService, SkillService } from './services';
 import * as fs from 'fs';
+import * as path from 'path';
 
 export interface ExtensionContext {
     client: HermesACPClient | null;
@@ -35,6 +36,7 @@ export interface ExtensionContext {
     configService: ConfigService;
     sessionService: SessionService;
     skillService: SkillService;
+    pluginService: PluginService;
     logger: Logger;
     isConnected: boolean;
     currentSessionId: string | null;
@@ -69,6 +71,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const configService = new ConfigService(logger);
     const sessionService = new SessionService(logger);
     const skillService = new SkillService(logger);
+    const pluginService = new PluginService(logger);
 
     const chatProvider = new ChatViewProvider(
         context,
@@ -76,7 +79,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         () => extensionContext,
         configService,
         sessionService,
-        skillService
+        skillService,
+        pluginService
     );
     const sessionsProvider = new SessionsViewProvider(context, logger);
     const skillsProvider = new SkillsViewProvider(context, logger);
@@ -105,6 +109,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         configService,
         sessionService,
         skillService,
+        pluginService,
         logger,
         isConnected: false,
         currentSessionId: null,
@@ -215,6 +220,8 @@ export async function deactivate(): Promise<void> {
     }
     extensionContext?.configService.dispose();
     extensionContext?.sessionService.dispose();
+    extensionContext?.skillService.dispose();
+    extensionContext?.pluginService.dispose();
     extensionContext?.logger.info('Hermes Agent extension deactivated');
 }
 
@@ -325,7 +332,7 @@ async function connectToHermes(): Promise<void> {
         });
 
         client.on('modelsUpdated', () => {
-            ctx.chatProvider.syncLiveCatalog(false, 'در حال همگام‌سازی مدل‌های زنده ACP...').catch(() => {});
+            ctx.chatProvider.syncLiveCatalog(false, 'sync.stage.acpModels', { blocking: false, source: 'background' }).catch(() => {});
         });
 
         client.on('error', (error) => {
@@ -613,14 +620,22 @@ async function openSkillFile(skillPath: string): Promise<void> {
     }
 
     try {
-        if (!fs.existsSync(skillPath)) {
+        const skillsRoot = path.resolve(ctx?.skillService.getSkillsDir() || '');
+        const resolved = path.resolve(skillPath);
+        const normRoot = process.platform === 'win32' ? skillsRoot.toLowerCase() : skillsRoot;
+        const normTarget = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+        if (skillsRoot && normTarget !== normRoot && !normTarget.startsWith(normRoot + path.sep)) {
+            vscode.window.showErrorMessage('Refusing to open path outside Hermes skills directory.');
+            return;
+        }
+        if (!fs.existsSync(resolved)) {
             vscode.window.showWarningMessage(`Skill file not found at: ${skillPath}`);
             return;
         }
 
-        const doc = await vscode.workspace.openTextDocument(skillPath);
+        const doc = await vscode.workspace.openTextDocument(resolved);
         await vscode.window.showTextDocument(doc, { preview: false });
-        ctx?.logger.info(`Opened skill file: ${skillPath}`);
+        ctx?.logger.info(`Opened skill file: ${resolved}`);
     } catch (error) {
         ctx?.logger.error('Failed to open skill file', error);
         vscode.window.showErrorMessage(`Failed to open skill file: ${error}`);

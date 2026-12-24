@@ -2,7 +2,7 @@
   "name": "hermes-vscode",
   "displayName": "Hermes Agent",
   "description": "VS Code extension for Hermes Agent — AI coding agent with persistent memory, skills, and multi-platform messaging gateway. Connect via Agent Client Protocol (ACP).",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "publisher": "nous-research",
   "engines": {
     "vscode": "^1.85.0"
@@ -118,6 +118,20 @@
           "type": "boolean",
           "default": false,
           "description": "Auto-approve all tool permission requests"
+        },
+        "hermes.autoSyncOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run a non-blocking background catalog and environment sync inside the status capsule on VS Code startup"
+        },
+        "hermes.language": {
+          "type": "string",
+          "enum": [
+            "en",
+            "fa"
+          ],
+          "default": "en",
+          "description": "Preferred interface language and chrome direction (chat content always uses natural per-paragraph bidi)"
         },
         "hermes.showTokenUsage": {
           "type": "boolean",

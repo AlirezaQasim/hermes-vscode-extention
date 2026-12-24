@@ -1,29 +1,30 @@
-export type TabId = 'chat' | 'sessions' | 'skills' | 'models' | 'settings';
+export type TabId = 'chat' | 'sessions' | 'skills' | 'plugins' | 'models' | 'settings';
 
 export interface AttachmentItem {
     id: string;
     name: string;
-    path?: string;
-    size?: number;
     type: 'image' | 'file';
     mimeType?: string;
-    data?: string; // base64 data for images
-    content?: string; // text content for files
+    size?: number;
+    data?: string;
+    content?: string;
+    path?: string;
 }
 
 export interface ProjectFolderItem {
     name: string;
     path: string;
-    isRoot: boolean;
+    isRoot?: boolean;
 }
 
-export interface ToolCallStep {
+export interface ToolCallItem {
     id: string;
     name: string;
-    args: any;
+    title?: string;
     kind?: string;
     status: 'running' | 'done' | 'error';
-    title?: string;
+    args?: any;
+    arguments?: any;
     result?: any;
     error?: string;
     isSkill?: boolean;
@@ -35,10 +36,12 @@ export interface ChatMessage {
     role: 'user' | 'assistant' | 'system' | 'tool';
     content: string;
     timestamp: string | Date;
-    toolCalls?: ToolCallStep[];
     thinking?: string;
-    displayKind?: string;
+    toolCalls?: ToolCallItem[];
     attachments?: AttachmentItem[];
+    isSkillLearning?: boolean;
+    learnedSkill?: any;
+    displayKind?: string;
     errorMessage?: string;
     errorCode?: string;
 }
@@ -49,9 +52,10 @@ export interface HermesSession {
     model?: string;
     cwd?: string;
     messageCount: number;
-    createdAt: number;
-    updatedAt: number;
     source?: string;
+    createdAt?: number;
+    updatedAt?: number;
+    lastActive?: number;
     archived?: boolean;
 }
 
@@ -62,6 +66,36 @@ export interface SkillInfo {
     path: string;
     dirPath: string;
     isLearned?: boolean;
+    isCustom?: boolean;
+    isRevoked?: boolean;
+}
+
+export interface PluginInfo {
+    name: string;
+    description?: string;
+    version?: string;
+    tier?: string;
+    repo?: string;
+    source?: string;
+    installed: boolean;
+    enabled?: boolean;
+    updateAvailable?: boolean;
+    revision?: string;
+    latestRevision?: string;
+    path?: string;
+}
+
+export interface SystemStatusInfo {
+    hermesVersion?: string;
+    configFormat?: string;
+    hermesHome: string;
+    acpAvailable: boolean;
+    chromiumAvailable: boolean;
+    cuaDriverVersion?: string;
+    nodeVersion?: string;
+    anydocReady?: boolean;
+    nemoRelayReady?: boolean;
+    pluginsCount: number;
 }
 
 export interface ModelItem {
@@ -147,12 +181,17 @@ export interface TokenUsageMetrics {
 export interface CatalogSyncState {
     syncing: boolean;
     stage: string;
+    stageKey?: string | undefined;
+    blocking?: boolean | undefined;
     error?: string | undefined;
     lastSyncedAt?: number | undefined;
+    source?: 'first_activation' | 'startup' | 'manual' | 'background' | undefined;
 }
 
 export interface ExtensionConfig {
     autoApprove: boolean;
+    autoSyncOnStartup?: boolean;
+    language?: 'fa' | 'en';
     cwd: string;
     version?: string;
 }
@@ -169,6 +208,8 @@ export interface HostUpdateMessage {
     modelConfig?: ModelConfigData | null;
     sessions?: HermesSession[];
     skills?: SkillInfo[];
+    plugins?: PluginInfo[];
+    systemStatus?: SystemStatusInfo | null;
     config?: ExtensionConfig;
 }
 
@@ -178,8 +219,17 @@ export type WebviewToHostMessage =
     | { type: 'newSession' }
     | { type: 'clearChat'; sessionId?: string | undefined }
     | { type: 'compressContext' }
-    | { type: 'syncCatalog'; forceRefresh?: boolean }
+    | { type: 'syncCatalog'; forceRefresh?: boolean; source?: 'manual' | 'startup' | 'background' }
     | { type: 'refreshUsage' }
+    | { type: 'refreshSessions' }
+    | { type: 'refreshSkills' }
+    | { type: 'refreshPlugins'; includeCatalog?: boolean }
+    | { type: 'refreshSystemStatus' }
+    | { type: 'createSkill'; name: string; category: string; description: string; body: string }
+    | { type: 'readSkill'; skillPath: string }
+    | { type: 'updateSkill'; skillPath: string; description: string; body: string }
+    | { type: 'deleteSkill'; skillPath: string }
+    | { type: 'pluginAction'; action: 'install' | 'update' | 'enable' | 'disable' | 'remove'; name: string; source?: string }
     | { type: 'openSkillFile'; skillPath: string }
     | { type: 'loadSession'; sessionId: string }
     | { type: 'archiveSession'; sessionId: string; archive: boolean }

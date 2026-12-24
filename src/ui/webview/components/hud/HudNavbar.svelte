@@ -1,9 +1,9 @@
 <script>
     import { onDestroy } from 'svelte';
-    import { activeTab, isConnected, agentActivity, postToHost } from '../../state/uiStore';
+    import { activeTab, isConnected, agentActivity, catalogSyncStore, pluginsListStore, postToHost } from '../../state/uiStore';
     import { sessionsList } from '../../state/sessionStore';
     import { skillsList } from '../../state/skillStore';
-    import { t } from '../../i18n';
+    import { tStore as t } from '../../i18n';
 
     let thinkingSeconds = 0;
     let thinkingInterval = null;
@@ -40,8 +40,13 @@
         }
     }
 
+    $: isSyncing = Boolean($catalogSyncStore?.syncing) && !$catalogSyncStore?.blocking;
+    $: syncStageText = $catalogSyncStore?.stageKey ? $t($catalogSyncStore.stageKey) : ($catalogSyncStore?.stage || $t('status.syncing'));
+
     $: statusClass = $agentActivity.label === 'Connecting...'
         ? 'connecting'
+        : isSyncing
+        ? 'syncing'
         : !$isConnected
         ? 'disconnected'
         : $agentActivity.state === 'thinking'
@@ -55,38 +60,44 @@
         : 'connected';
 
     $: statusLabel = $agentActivity.label === 'Connecting...'
-        ? 'Connecting...'
+        ? $t('status.connecting')
+        : isSyncing
+        ? $t('status.syncing')
         : !$isConnected
-        ? (t('status.disconnected') || 'Disconnected')
+        ? $t('status.disconnected')
         : $agentActivity.state === 'thinking'
-        ? `Thinking · ${thinkingSeconds.toFixed(1)}s`
+        ? `${$t('status.thinking')} · ${thinkingSeconds.toFixed(1)}s`
         : $agentActivity.state === 'writing_skill'
-        ? ($agentActivity.detail ? `⚡ ${$agentActivity.detail}` : 'Writing Skill...')
+        ? ($agentActivity.detail ? `⚡ ${$agentActivity.detail}` : $t('status.writingSkill'))
         : $agentActivity.state === 'tool'
-        ? ($agentActivity.label || 'Tool Executing')
+        ? ($agentActivity.label || $t('status.tool'))
         : $agentActivity.state === 'streaming'
-        ? 'Responding...'
-        : (t('status.connected') || 'Local CLI');
+        ? $t('status.responding')
+        : $t('status.connected');
+
+    $: statusTooltip = isSyncing ? syncStageText : statusLabel;
 </script>
 
 <header id="dashboard-navbar" class="hud-navbar">
     <button type="button" class="brand brand-btn" on:click={() => setTab('chat')} title="Hermes Home">
         <span class="brand-logo">⚚</span>
         <div class="brand-titles">
-            <span class="brand-title">HERMES</span>
-            <span class="brand-subtitle">LOCAL AGENT</span>
+            <span class="brand-title">{$t('brand.title')}</span>
+            <span class="brand-subtitle">{$t('brand.subtitle')}</span>
         </div>
     </button>
 
-    <button 
+    <button
         type="button"
-        class="hud-status-pill {statusClass}" 
-        id="hud-status-pill" 
-        title={statusLabel}
+        class="hud-status-pill {statusClass}"
+        id="hud-status-pill"
+        title={statusTooltip}
         on:click={handleStatusClick}
     >
         {#if $agentActivity.state === 'writing_skill'}
             <span class="pulse-icon">⚡</span>
+        {:else if isSyncing}
+            <span class="spinning sync-pill-icon">↻</span>
         {:else}
             <span class="pulse-dot"></span>
         {/if}
@@ -96,41 +107,51 @@
     </button>
 
     <nav class="nav-tabs">
-        <button 
+        <button
             type="button"
-            class="nav-tab {$activeTab === 'chat' ? 'active' : ''}" 
+            class="nav-tab {$activeTab === 'chat' ? 'active' : ''}"
             on:click={() => setTab('chat')}
-            title={t('tab.chat')}
+            title={$t('tab.chat')}
         >
             <span class="nav-icon">💬</span>
-            <span class="nav-text">{t('tab.chat')}</span>
+            <span class="nav-text">{$t('tab.chat')}</span>
         </button>
 
-        <button 
+        <button
             type="button"
-            class="nav-tab {$activeTab === 'sessions' ? 'active' : ''}" 
+            class="nav-tab {$activeTab === 'sessions' ? 'active' : ''}"
             on:click={() => setTab('sessions')}
-            title={t('tab.sessions')}
+            title={$t('tab.sessions')}
         >
             <span class="nav-icon">🕒</span>
             <span class="nav-badge" id="nav-sessions-count">{$sessionsList.length}</span>
         </button>
 
-        <button 
+        <button
             type="button"
-            class="nav-tab {$activeTab === 'skills' ? 'active' : ''}" 
+            class="nav-tab {$activeTab === 'skills' ? 'active' : ''}"
             on:click={() => setTab('skills')}
-            title={t('tab.skills')}
+            title={$t('tab.skills')}
         >
             <span class="nav-icon">⚡</span>
             <span class="nav-badge" id="nav-skills-count">{$skillsList.length}</span>
         </button>
 
-        <button 
+        <button
             type="button"
-            class="nav-tab {$activeTab === 'models' || $activeTab === 'settings' ? 'active' : ''}" 
+            class="nav-tab {$activeTab === 'plugins' ? 'active' : ''}"
+            on:click={() => setTab('plugins')}
+            title={$t('tab.plugins')}
+        >
+            <span class="nav-icon">🧩</span>
+            <span class="nav-badge" id="nav-plugins-count">{$pluginsListStore.filter(p => p.installed).length}</span>
+        </button>
+
+        <button
+            type="button"
+            class="nav-tab {$activeTab === 'models' || $activeTab === 'settings' ? 'active' : ''}"
             on:click={() => setTab('models')}
-            title={t('tab.models')}
+            title={$t('tab.models')}
         >
             <span class="nav-icon">⚙️</span>
         </button>

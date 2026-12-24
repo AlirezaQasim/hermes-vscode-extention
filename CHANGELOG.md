@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.5] - 2026-12-24
+
+### Added
+- **Non-Blocking Sync Architecture & Dynamic Capsule:** Full blocking setup modal now appears **only on first-ever activation** (`hermes.initialActivationSyncDone` in `globalState`). Subsequent launches run non-blocking background sync inside the `#hud-status-pill` dynamic capsule (`hermes.autoSyncOnStartup`), and local refreshes (`refreshSessions`, `refreshSkills`, `refreshUsage`) never trigger blocking modals or live catalog syncs.
+- **Explicit Environment Sync & System Status in Settings:** Added dedicated `Sync All Environments (CLI / GUI / VS Code)` card showing `lastSyncedAt` and a `Hermes Core & Native Tools Status` panel displaying shared `hermesVersion`, `configFormat`, `acpAvailable`, `chromiumAvailable`, `cuaDriverVersion`, `nodeVersion`, `anydocReady`, `nemoRelayReady`, and `pluginsCount`.
+- **Custom Skills CRUD (Shared Storage):** Create, read/edit, and delete custom skills directly inside `%LOCALAPPDATA%\hermes\skills\<category>\<name>\SKILL.md` with path-traversal protection, bundled vs. custom vs. revoked badges, and bidirectional `fs.watch` sync with CLI/GUI.
+- **Plugins Tab (Shared Storage + Official Catalog):** Added `PluginService` and `PluginsPanel` reading `%LOCALAPPDATA%\hermes\plugins\` and `.install-metadata.json` directly alongside the official Hermes catalog (`https://hermes-assets.nousresearch.com/api/plugin-catalog.json`), supporting install/update/enable/disable/remove via Hermes CLI with sanitized env and `fs.watch` sync.
+- **Hermes Agent v1.1.0+ Alignment & HUD Enhancements:** Added `probeHealth()` in `HermesACPClient` compatible with `_BenignProbeMethodFilter` (`-32601`), Prompt Cache Hit % display in Telemetry HUD, diff line highlighting, scroll-stability guards, and UX Movement modal anatomy (header + close X, short body, explicit footer actions).
+
+### Fixed
+- **Complete Reactive i18n (`en` / `fa`) & Dual-Layer RTL/LTR Rebuild:** Eliminated hardcoded Persian strings across all Svelte components, stores, `chatView.ts`, and `extension.ts` using reactive `$t(...)` (`tStore`) and backend `stageKey` identifiers. Converted chrome styling to CSS Logical Properties while preserving natural per-block bidi (`dir="auto"` / `unicode-bidi: plaintext` + `<bdi>`) for chat content and strict LTR isolation for code/URLs/IDs.
+- **Security Hardening:** Replaced `Math.random()` CSP nonce generation with `crypto.randomBytes(16).toString('hex')`, added HTML sanitization prior to `{@html ...}`, validated webview-to-host message payloads, and restricted `openSkillFile` / skill CRUD strictly inside the Hermes skills directory.
+
 ## [1.0.4] - 2026-11-19
 
 ### Fixed

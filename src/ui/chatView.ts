@@ -2,9 +2,10 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import * as crypto from 'crypto';
 import { spawn, type ChildProcess } from 'child_process';
 import type { Logger } from '../utils/logger';
-import { ConfigService, SessionService, SkillService } from '../services';
+import { ConfigService, PluginService, SessionService, SkillService, type SystemStatusInfo } from '../services';
 
 interface ChatMessage {
     id: string;
@@ -28,27 +29,40 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private configService: ConfigService;
     private sessionService: SessionService;
     private skillService: SkillService;
+    private pluginService: PluginService;
     private messages: ChatMessage[] = [];
     private connected = false;
     private currentSessionId: string | null = null;
     private sessionTitle: string = '';
     private tokenUsage: any = null;
     private quotaInfo: any = null;
-    private catalogSyncState: { syncing: boolean; stage: string; error?: string | undefined; lastSyncedAt?: number | undefined } = {
+    private catalogSyncState: {
+        syncing: boolean;
+        stage: string;
+        stageKey?: string | undefined;
+        blocking?: boolean | undefined;
+        error?: string | undefined;
+        lastSyncedAt?: number | undefined;
+        source?: 'first_activation' | 'startup' | 'manual' | 'background' | undefined;
+    } = {
         syncing: false,
-        stage: ''
+        stage: '',
+        stageKey: '',
+        blocking: false
     };
     private syncInFlight: Promise<void> | null = null;
     private pendingAgentMessage: string = '';
     private pendingThinking: string = '';
     private selectedCwd: string | null = null;
     private isStreamingInsideThink: boolean = false;
-    private activeTab: 'chat' | 'sessions' | 'skills' | 'models' | 'settings' = 'chat';
+    private activeTab: 'chat' | 'sessions' | 'skills' | 'plugins' | 'models' | 'settings' = 'chat';
     private allSessions: any[] = [];
     private allSkills: any[] = [];
+    private allPlugins: any[] = [];
+    private systemStatus: SystemStatusInfo | null = null;
     private modelConfig: any = null;
     private agentActivity: {
-        state: 'idle' | 'thinking' | 'streaming' | 'tool' | 'writing_skill';
+        state: 'idle' | 'thinking' | 'streaming' | 'tool' | 'writing_skill' | 'syncing';
         label: string;
         detail?: string | undefined;
     } = {
@@ -65,7 +79,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         getContext?: (() => any) | undefined,
         configService?: ConfigService,
         sessionService?: SessionService,
-        skillService?: SkillService
+        skillService?: SkillService,
+        pluginService?: PluginService
     ) {
         this.context = context;
         this.logger = logger;
@@ -73,11 +88,33 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.configService = configService || new ConfigService(logger);
         this.sessionService = sessionService || new SessionService(logger);
         this.skillService = skillService || new SkillService(logger);
+        this.pluginService = pluginService || new PluginService(logger);
 
         // Hot-reload event when .env or config.yaml is edited in Notepad / terminal
         this.configService.on('configChanged', ({ modelConfig }) => {
             this.modelConfig = modelConfig;
             this.refresh();
+        });
+
+        // Bidirectional disk sync for shared Skills and Plugins directories (CLI / GUI <-> VS Code)
+        this.skillService.startWatcher();
+        this.skillService.on('skillsChanged', () => {
+            this.skillService.getSkills().then((skills) => {
+                this.allSkills = skills || [];
+                this.refresh();
+            }).catch(() => {});
+        });
+
+        this.pluginService.startWatcher();
+        this.pluginService.on('pluginsChanged', () => {
+            Promise.all([
+                this.pluginService.getPlugins(false).catch(() => ({ plugins: [] })),
+                this.pluginService.getSystemStatus().catch(() => null)
+            ]).then(([res, sys]) => {
+                this.allPlugins = res.plugins || [];
+                if (sys) this.systemStatus = sys;
+                this.refresh();
+            }).catch(() => {});
         });
     }
 
@@ -99,17 +136,46 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             }
         });
 
-        // Initial load + automatic live startup synchronization with blocking Updating popup
+        // First-ever activation shows blocking setup modal; subsequent launches sync non-blockingly in the dynamic capsule
         this.loadDashboardData()
             .then(() => this.refresh())
-            .then(() => this.syncLiveCatalog(true, 'در حال بروزرسانی لیست اپراتورها، مدل‌ها، سطوح استدلال و بررسی API Key...'));
+            .then(() => {
+                const firstDone = this.context.globalState.get<boolean>('hermes.initialActivationSyncDone', false);
+                if (!firstDone) {
+                    return this.syncLiveCatalog(true, 'sync.stage.startup', {
+                        blocking: true,
+                        source: 'first_activation'
+                    }).finally(() => {
+                        this.context.globalState.update('hermes.initialActivationSyncDone', true);
+                    });
+                }
+                const autoSync = vscode.workspace.getConfiguration('hermes').get<boolean>('autoSyncOnStartup', true);
+                if (autoSync) {
+                    return this.syncLiveCatalog(true, 'sync.stage.startup', {
+                        blocking: false,
+                        source: 'startup'
+                    });
+                }
+                return undefined;
+            });
     }
 
-    private emitCatalogSyncState(syncing: boolean, stage: string, error?: string): void {
+    private emitCatalogSyncState(
+        syncing: boolean,
+        stageKey: string,
+        options?: {
+            blocking?: boolean | undefined;
+            source?: 'first_activation' | 'startup' | 'manual' | 'background' | undefined;
+            error?: string | undefined;
+        }
+    ): void {
         this.catalogSyncState = {
             syncing,
-            stage,
-            error,
+            stage: '',
+            stageKey,
+            blocking: syncing ? Boolean(options?.blocking) : false,
+            source: options?.source,
+            error: options?.error,
             lastSyncedAt: syncing ? this.catalogSyncState.lastSyncedAt : Date.now()
         };
         if (this.view?.webview) {
@@ -120,22 +186,38 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
-    public async syncLiveCatalog(forceRefresh: boolean = true, stageLabel?: string): Promise<void> {
+    public async syncLiveCatalog(
+        forceRefresh: boolean = true,
+        stageKey: string = 'sync.stage.catalog',
+        options?: {
+            blocking?: boolean | undefined;
+            source?: 'first_activation' | 'startup' | 'manual' | 'background' | undefined;
+        }
+    ): Promise<void> {
         if (this.syncInFlight) {
             return this.syncInFlight;
         }
+        const effectiveStageKey = stageKey || 'sync.stage.catalog';
+        const effectiveBlocking = Boolean(options?.blocking);
+        const effectiveSource = options?.source || (effectiveBlocking ? 'first_activation' : 'background');
+
         const runSync = async (): Promise<void> => {
-            this.emitCatalogSyncState(
-                true,
-                stageLabel || 'در حال دریافت لیست زنده از ACP و سرورهای پرووایدرها و بررسی API Key...'
-            );
+            this.emitCatalogSyncState(true, effectiveStageKey, {
+                blocking: effectiveBlocking,
+                source: effectiveSource
+            });
+            let syncError: string | undefined;
             try {
                 const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
                 const acpModels = ctx?.client ? await ctx.client.getAvailableModels(this.currentSessionId || undefined).catch(() => []) : [];
                 const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 26000));
-                const synced = await Promise.race([
-                    this.configService.syncCatalogWithHermes(this.sessionService, acpModels, forceRefresh),
-                    timeoutPromise
+                const [synced, sysStatus, pluginsRes] = await Promise.all([
+                    Promise.race([
+                        this.configService.syncCatalogWithHermes(this.sessionService, acpModels, forceRefresh),
+                        timeoutPromise
+                    ]),
+                    this.pluginService.getSystemStatus().catch(() => null),
+                    this.pluginService.getPlugins(false).catch(() => null)
                 ]);
                 if (synced) {
                     this.modelConfig = synced;
@@ -145,14 +227,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 } else if (!this.modelConfig) {
                     this.modelConfig = await this.configService.getModelConfig();
                 }
+                if (sysStatus) this.systemStatus = sysStatus;
+                if (pluginsRes?.plugins) this.allPlugins = pluginsRes.plugins;
                 await this.hydrateSessionTokenUsage();
-            } catch (error) {
+            } catch (error: any) {
+                syncError = error?.message || String(error);
                 this.logger.warn('Live catalog sync error:', error);
                 if (!this.modelConfig) {
                     this.modelConfig = await this.configService.getModelConfig().catch(() => null);
                 }
             } finally {
-                this.emitCatalogSyncState(false, '');
+                this.emitCatalogSyncState(false, syncError ? 'sync.stage.error' : 'sync.stage.done', {
+                    blocking: false,
+                    source: effectiveSource,
+                    error: syncError
+                });
                 this.refresh();
             }
         };
@@ -191,7 +280,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.hydrateSessionTokenUsage().then(() => this.refresh());
     }
 
-    setActiveTab(tab: 'chat' | 'sessions' | 'skills' | 'models' | 'settings'): void {
+    setActiveTab(tab: 'chat' | 'sessions' | 'skills' | 'plugins' | 'models' | 'settings'): void {
         this.activeTab = tab;
         this.refresh();
     }
@@ -384,7 +473,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                     skillName = candidate && candidate !== 'skills' ? candidate : parts[parts.length - 1];
                 }
             }
-            return { isSkill: true, skillName: skillName || 'مهارت جدید' };
+            return { isSkill: true, skillName: skillName || 'new-skill' };
         }
         return { isSkill: false };
     }
@@ -641,13 +730,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     async loadDashboardData(): Promise<void> {
         try {
             const syncedCache = this.configService.getLastSyncedCatalog();
-            const [sessions, skills, modelConfig] = await Promise.all([
+            const [sessions, skills, modelConfig, pluginsRes, systemStatus] = await Promise.all([
                 this.sessionService.getSessions(50),
                 this.skillService.getSkills(),
-                syncedCache ? Promise.resolve(syncedCache) : this.configService.getModelConfig()
+                syncedCache ? Promise.resolve(syncedCache) : this.configService.getModelConfig(),
+                this.pluginService.getPlugins(false).catch(() => ({ plugins: [] })),
+                this.pluginService.getSystemStatus().catch(() => null)
             ]);
             this.allSessions = sessions || [];
             this.allSkills = skills || [];
+            this.allPlugins = pluginsRes.plugins || [];
+            if (systemStatus) {
+                this.systemStatus = systemStatus;
+            }
             this.modelConfig = modelConfig;
             if (modelConfig?.quota) {
                 this.quotaInfo = modelConfig.quota;
@@ -658,10 +753,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
+    private isPathInsideSkillsDir(targetPath: string): boolean {
+        try {
+            const root = path.resolve(this.skillService.getSkillsDir());
+            const resolved = path.resolve(targetPath);
+            const normRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+            const normTarget = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+            return normTarget === normRoot || normTarget.startsWith(normRoot + path.sep);
+        } catch {
+            return false;
+        }
+    }
+
     private async handleMessage(message: any): Promise<void> {
+        if (!message || typeof message.type !== 'string') return;
+        const allowedTabs = new Set(['chat', 'sessions', 'skills', 'plugins', 'models', 'settings']);
+
         switch (message.type) {
             case 'sendPrompt':
-                await this.sendPrompt(message.text, message.attachments);
+                if (typeof message.text === 'string' || Array.isArray(message.attachments)) {
+                    await this.sendPrompt(typeof message.text === 'string' ? message.text : '', message.attachments);
+                }
                 break;
             case 'pickAttachment':
                 await this.handlePickAttachment();
@@ -670,7 +782,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 await this.handleGetProjectFolders();
                 break;
             case 'setCwd':
-                if (message.cwd) {
+                if (typeof message.cwd === 'string' && message.cwd.trim()) {
                     await this.switchCwd(message.cwd);
                 }
                 break;
@@ -681,35 +793,35 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 await this.createNewSession();
                 break;
             case 'switchTab':
-                this.activeTab = message.tab || 'chat';
+                this.activeTab = allowedTabs.has(message.tab) ? message.tab : 'chat';
                 if (this.activeTab !== 'chat') {
                     await this.loadDashboardData();
                 }
                 this.refresh();
                 break;
             case 'loadSession':
-                if (message.sessionId) {
+                if (typeof message.sessionId === 'string' && message.sessionId.trim()) {
                     await vscode.commands.executeCommand('hermes.loadSession', message.sessionId);
                 }
                 break;
             case 'archiveSession':
-                if (message.sessionId) {
-                    const shouldArchive = message.archive !== undefined ? message.archive : true;
+                if (typeof message.sessionId === 'string' && message.sessionId.trim()) {
+                    const shouldArchive = message.archive !== undefined ? Boolean(message.archive) : true;
                     const success = await this.sessionService.archiveSession(message.sessionId, shouldArchive);
                     if (success) {
-                        vscode.window.showInformationMessage(`وضعیت آرشیو گفتگوی ${message.sessionId.slice(0, 8)} به‌روز شد.`);
-                        await this.loadDashboardData();
+                        vscode.window.showInformationMessage(`Updated archive status for session ${message.sessionId.slice(0, 8)}.`);
+                        this.allSessions = await this.sessionService.getSessions(50);
                         this.refresh();
                     } else {
-                        vscode.window.showErrorMessage('خطا در تغییر وضعیت آرشیو گفتگو.');
+                        vscode.window.showErrorMessage('Failed to update session archive status.');
                     }
                 }
                 break;
             case 'deleteSession':
-                if (message.sessionId) {
+                if (typeof message.sessionId === 'string' && message.sessionId.trim()) {
                     const success = await this.sessionService.deleteSession(message.sessionId);
                     if (success) {
-                        vscode.window.showInformationMessage(`گفتگوی ${message.sessionId.slice(0, 8)} برای همیشه حذف شد.`);
+                        vscode.window.showInformationMessage(`Session ${message.sessionId.slice(0, 8)} permanently deleted.`);
                         if (this.currentSessionId === message.sessionId) {
                             this.currentSessionId = null;
                             this.messages = [];
@@ -719,49 +831,177 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                         }
                         const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
                         await ctx?.sessionsProvider?.loadSessions();
-                        await this.loadDashboardData();
+                        this.allSessions = await this.sessionService.getSessions(50);
                         this.refresh();
                     } else {
-                        vscode.window.showErrorMessage('خطا در حذف گفتگو.');
+                        vscode.window.showErrorMessage('Failed to delete session.');
                     }
                 }
                 break;
             case 'openSkillFile':
-                if (message.skillPath) {
+                if (typeof message.skillPath === 'string' && this.isPathInsideSkillsDir(message.skillPath)) {
                     await vscode.commands.executeCommand('hermes.openSkillFile', message.skillPath);
                 }
                 break;
+            case 'readSkill':
+                if (typeof message.skillPath === 'string' && this.isPathInsideSkillsDir(message.skillPath)) {
+                    try {
+                        const content = await this.skillService.readSkillContent(message.skillPath);
+                        this.view?.webview.postMessage({
+                            type: 'skillContentLoaded',
+                            skillPath: message.skillPath,
+                            description: content.description,
+                            body: content.body
+                        });
+                    } catch (err: any) {
+                        this.view?.webview.postMessage({
+                            type: 'skillOperationResult',
+                            success: false,
+                            error: err?.message || 'Failed to read skill file'
+                        });
+                    }
+                }
+                break;
+            case 'createSkill':
+                if (typeof message.name === 'string' && typeof message.body === 'string') {
+                    try {
+                        await this.skillService.createSkill(
+                            message.name,
+                            typeof message.category === 'string' ? message.category : 'custom',
+                            typeof message.description === 'string' ? message.description : '',
+                            message.body
+                        );
+                        this.allSkills = await this.skillService.getSkills();
+                        this.view?.webview.postMessage({ type: 'skillOperationResult', success: true, action: 'create' });
+                        this.refresh();
+                    } catch (err: any) {
+                        this.view?.webview.postMessage({ type: 'skillOperationResult', success: false, action: 'create', error: err?.message || String(err) });
+                    }
+                }
+                break;
+            case 'updateSkill':
+                if (typeof message.skillPath === 'string' && typeof message.body === 'string') {
+                    try {
+                        await this.skillService.updateSkill(
+                            message.skillPath,
+                            typeof message.description === 'string' ? message.description : '',
+                            message.body
+                        );
+                        this.allSkills = await this.skillService.getSkills();
+                        this.view?.webview.postMessage({ type: 'skillOperationResult', success: true, action: 'update' });
+                        this.refresh();
+                    } catch (err: any) {
+                        this.view?.webview.postMessage({ type: 'skillOperationResult', success: false, action: 'update', error: err?.message || String(err) });
+                    }
+                }
+                break;
+            case 'deleteSkill':
+                if (typeof message.skillPath === 'string') {
+                    try {
+                        await this.skillService.deleteSkill(message.skillPath);
+                        this.allSkills = await this.skillService.getSkills();
+                        this.view?.webview.postMessage({ type: 'skillOperationResult', success: true, action: 'delete' });
+                        this.refresh();
+                    } catch (err: any) {
+                        this.view?.webview.postMessage({ type: 'skillOperationResult', success: false, action: 'delete', error: err?.message || String(err) });
+                    }
+                }
+                break;
             case 'injectSkill':
-                if (message.skillName) {
+                if (typeof message.skillName === 'string' && message.skillName.trim()) {
                     await vscode.commands.executeCommand('hermes.injectSkill', message.skillName);
                     this.activeTab = 'chat';
                     this.refresh();
                 }
                 break;
             case 'getModelConfig':
-                if (message.forceRefresh || !this.configService.getLastSyncedCatalog()) {
-                    await this.syncLiveCatalog(true);
+                if (message.forceRefresh) {
+                    await this.syncLiveCatalog(true, 'sync.stage.catalog', { blocking: false, source: 'manual' });
                 } else {
-                    this.modelConfig = this.configService.getLastSyncedCatalog();
+                    const cached = this.configService.getLastSyncedCatalog();
+                    this.modelConfig = cached || await this.configService.getModelConfig();
                     this.refresh();
                 }
                 break;
             case 'syncCatalog':
-                await this.syncLiveCatalog(message.forceRefresh !== false);
+                await this.syncLiveCatalog(
+                    message.forceRefresh !== false,
+                    'sync.stage.catalog',
+                    {
+                        blocking: false,
+                        source: message.source === 'startup' || message.source === 'background' ? message.source : 'manual'
+                    }
+                );
                 break;
+            case 'refreshSessions':
+                this.allSessions = await this.sessionService.getSessions(50);
+                this.refresh();
+                break;
+            case 'refreshSkills':
+                this.allSkills = await this.skillService.getSkills();
+                this.refresh();
+                break;
+            case 'refreshPlugins': {
+                const includeCatalog = Boolean(message.includeCatalog);
+                const res = await this.pluginService.getPlugins(includeCatalog);
+                this.allPlugins = res.plugins;
+                this.view?.webview.postMessage({
+                    type: 'pluginsList',
+                    plugins: res.plugins,
+                    catalogError: res.catalogError
+                });
+                this.refresh();
+                break;
+            }
+            case 'refreshSystemStatus':
+                this.systemStatus = await this.pluginService.getSystemStatus();
+                this.view?.webview.postMessage({
+                    type: 'systemStatus',
+                    systemStatus: this.systemStatus
+                });
+                this.refresh();
+                break;
+            case 'pluginAction': {
+                const validActions = new Set(['install', 'update', 'enable', 'disable', 'remove']);
+                if (validActions.has(message.action) && typeof message.name === 'string') {
+                    const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
+                    const acpCmd = ctx?.config?.get('acpCommand', 'hermes');
+                    const result = await this.pluginService.runPluginAction(message.action, message.name, acpCmd);
+                    const updated = await this.pluginService.getPlugins(false);
+                    this.allPlugins = updated.plugins;
+                    this.systemStatus = await this.pluginService.getSystemStatus().catch(() => this.systemStatus);
+                    this.view?.webview.postMessage({
+                        type: 'pluginActionResult',
+                        name: message.name,
+                        action: message.action,
+                        success: result.success,
+                        output: result.output
+                    });
+                    this.refresh();
+                }
+                break;
+            }
             case 'refreshUsage':
-                await this.syncLiveCatalog(false, 'در حال بروزرسانی آمار کانتکست، توکن و درخواست‌ها...');
+                await this.hydrateSessionTokenUsage();
+                this.refresh();
+                break;
+            case 'refreshDashboard':
+            case 'refreshData':
+                await this.loadDashboardData();
+                this.refresh();
                 break;
             case 'saveModelConfig':
-                await this.handleSaveModelConfig(message.provider, message.model, message.apiKey, message.baseUrl, message.reasoningEffort);
+                if (typeof message.provider === 'string' && typeof message.model === 'string') {
+                    await this.handleSaveModelConfig(message.provider, message.model, message.apiKey, message.baseUrl, message.reasoningEffort);
+                }
                 break;
             case 'updateReasoningEffort':
-                if (message.effort) {
+                if (typeof message.effort === 'string' && message.effort.trim()) {
                     await this.handleUpdateReasoningEffort(message.effort);
                 }
                 break;
             case 'transcribeVoice':
-                if (message.audioData) {
+                if (typeof message.audioData === 'string' && message.audioData) {
                     await this.handleTranscribeVoice(message.audioData, message.mimeType);
                 }
                 break;
@@ -777,28 +1017,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             case 'runSetupTerminal':
                 await vscode.commands.executeCommand('hermes.runSetup');
                 break;
-            case 'refreshDashboard':
-            case 'refreshData':
-                await this.loadDashboardData();
-                await this.syncLiveCatalog(true);
-                break;
             case 'updateSetting':
-                if (message.key) {
+                if (message.key === 'autoApprovePermissions' && typeof message.value === 'boolean') {
                     await vscode.workspace.getConfiguration('hermes').update(message.key, message.value, vscode.ConfigurationTarget.Global);
-                    if (message.key === 'autoApprovePermissions') {
-                        const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
-                        if (ctx) {
-                            ctx.permissionHandler?.setAutoApprove(!!message.value);
-                            ctx.statusBar?.setAutoApprove(!!message.value);
-                            if (ctx.client) {
-                                ctx.client.setAutoApprove(!!message.value);
-                                const curSession = ctx.client.getCurrentSessionId();
-                                if (curSession) {
-                                    ctx.client.setSessionMode(curSession, message.value ? 'accept_edits' : 'default').catch(() => {});
-                                }
+                    const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
+                    if (ctx) {
+                        ctx.permissionHandler?.setAutoApprove(message.value);
+                        ctx.statusBar?.setAutoApprove(message.value);
+                        if (ctx.client) {
+                            ctx.client.setAutoApprove(message.value);
+                            const curSession = ctx.client.getCurrentSessionId();
+                            if (curSession) {
+                                ctx.client.setSessionMode(curSession, message.value ? 'accept_edits' : 'default').catch(() => {});
                             }
                         }
                     }
+                    this.refresh();
+                } else if (message.key === 'autoSyncOnStartup' && typeof message.value === 'boolean') {
+                    await vscode.workspace.getConfiguration('hermes').update(message.key, message.value, vscode.ConfigurationTarget.Global);
+                    this.refresh();
+                } else if (message.key === 'language' && (message.value === 'fa' || message.value === 'en')) {
+                    await vscode.workspace.getConfiguration('hermes').update(message.key, message.value, vscode.ConfigurationTarget.Global);
                     this.refresh();
                 }
                 break;
@@ -839,7 +1078,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 // Create a fresh new session using the new model and run live sync to verify API key + models + quota
                 await this.createNewSession();
                 this.activeTab = 'chat';
-                await this.syncLiveCatalog(true, 'در حال اعتبارسنجی کلید API و دریافت لیست مدل‌های جدید...');
+                await this.syncLiveCatalog(true, 'sync.stage.validateKey', { blocking: false, source: 'manual' });
             } else {
                 vscode.window.showErrorMessage('Failed to update Hermes model configuration.');
             }
@@ -860,8 +1099,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 if (this.modelConfig?.current) {
                     this.modelConfig.current.reasoningEffort = effort;
                 }
-                await this.syncLiveCatalog(false);
-                vscode.window.showInformationMessage(`سطح استدلال هرمس روی "${effort}" تنظیم شد.`);
+                await this.syncLiveCatalog(false, 'sync.stage.catalog', { blocking: false, source: 'background' });
+                vscode.window.showInformationMessage(`Hermes reasoning effort set to "${effort}".`);
             }
         } catch (error) {
             this.logger.error('Failed to update reasoning effort', error);
@@ -923,18 +1162,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     private async handleCompressContext(): Promise<void> {
         if (!this.currentSessionId) {
-            vscode.window.showWarningMessage('ابتدا یک گفتگو انتخاب کنید.');
+            vscode.window.showWarningMessage('Select or start a conversation first.');
             return;
         }
         const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
         if (!ctx?.client) {
-            vscode.window.showErrorMessage('اتصال به کلاینت هرمس برقرار نیست.');
+            vscode.window.showErrorMessage('Hermes ACP client is not connected.');
             return;
         }
 
         try {
             this.logger.info(`Invoking context compression for session: ${this.currentSessionId}`);
-            vscode.window.showInformationMessage('⏳ در حال فشرده‌سازی هوشمند کانتکست توسط هرمس...');
+            vscode.window.showInformationMessage('Compacting context window with Hermes...');
             await ctx.client.compressContext(this.currentSessionId);
             const refreshedMsgs = await this.sessionService.getSessionMessages(this.currentSessionId);
             this.loadMessages(this.currentSessionId, refreshedMsgs, this.sessionTitle);
@@ -947,10 +1186,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                     sessionId: this.currentSessionId
                 });
             }
-            vscode.window.showInformationMessage('✓ کانتکست با موفقیت فشرده شد و حافظه آزاد گردید.');
+            vscode.window.showInformationMessage('Context window compacted successfully.');
         } catch (error: any) {
             this.logger.error('Failed to compress context:', error);
-            vscode.window.showErrorMessage(`خطا در فشرده‌سازی کانتکست: ${error?.message || error}`);
+            if (this.view?.webview) {
+                this.view.webview.postMessage({
+                    type: 'contextCompressed',
+                    success: false,
+                    error: error?.message || String(error)
+                });
+            }
+            vscode.window.showErrorMessage(`Failed to compact context: ${error?.message || error}`);
         }
     }
 
@@ -1019,7 +1265,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 this.view.webview.postMessage({
                     type: 'voiceRecordingState',
                     state: 'error',
-                    error: error?.message || 'خطا در شروع ضبط صدا'
+                    error: error?.message || 'Failed to start voice recording'
                 });
             }
         }
@@ -1078,14 +1324,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             await new Promise(r => setTimeout(r, 200));
 
             if (!outputFile || !fs.existsSync(outputFile)) {
-                throw new Error('فایل صوتی ذخیره نشد یا خالی است.');
+                throw new Error('Recorded audio file was not saved or is empty.');
             }
 
             const stats = fs.statSync(outputFile);
             this.logger.info(`Recorded WAV file size: ${stats.size} bytes`);
 
             if (stats.size <= 44) {
-                throw new Error('صدایی ضبط نشد (فایل خالی است). لطفاً میکروفون و دسترسی ورودی صدای سیستم را بررسی نمایید.');
+                throw new Error('No audio captured. Please check system microphone permissions.');
             }
 
             const audioBuffer = fs.readFileSync(outputFile);
@@ -1100,7 +1346,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                     type: 'file',
                     mimeType: 'audio/wav',
                     size: stats.size,
-                    content: `[یادداشت صوتی کاربر / Voice Note: ${path.basename(outputFile)}]`
+                    content: `[Voice Note: ${path.basename(outputFile)}]`
                 };
                 if (this.view?.webview) {
                     this.view.webview.postMessage({
@@ -1134,13 +1380,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                     type: 'file',
                     mimeType: 'audio/wav',
                     size: stats.size,
-                    content: `[یادداشت صوتی کاربر / Voice Note (${(stats.size / 1024).toFixed(0)} KB)]`
+                    content: `[Voice Note (${(stats.size / 1024).toFixed(0)} KB)]`
                 };
                 if (this.view?.webview) {
                     this.view.webview.postMessage({
                         type: 'voiceAttachmentResult',
                         attachment,
-                        warning: 'تبدیل خودکار صوت به متن به دلیل عدم دسترسی یا کلید معتبر انجام نشد؛ صوت به صورت فایل پیوست به پیام افزوده شد.'
+                        warning: 'Auto transcription unavailable; attached recorded audio file to chat.'
                     });
                 }
             }
@@ -1150,7 +1396,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 this.view.webview.postMessage({
                     type: 'voiceRecordingState',
                     state: 'error',
-                    error: err?.message || 'خطا در پردازش ضبط صدا'
+                    error: err?.message || 'Failed to process recorded audio'
                 });
             }
         } finally {
@@ -1274,7 +1520,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                     });
                 }
             } else {
-                throw new Error('صدایی در فایل ضبط شده تشخیص داده نشد یا کلید معتبر تنظیم نشده است.');
+                throw new Error('No speech detected or no valid transcription API key configured.');
             }
         } catch (error: any) {
             this.logger.error('Failed to transcribe voice', error);
@@ -1282,7 +1528,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 this.view.webview.postMessage({
                     type: 'voiceTranscriptionResult',
                     success: false,
-                    error: error?.message || 'خطا در تبدیل صوت به متن'
+                    error: error?.message || 'Voice transcription failed'
                 });
             }
         }
@@ -1291,7 +1537,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         try {
             const uris = await vscode.window.showOpenDialog({
                 canSelectMany: true,
-                openLabel: 'پیوست به گفتگو / Attach',
+                openLabel: 'Attach to chat',
                 filters: {
                     'All Supported Files': ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'txt', 'md', 'json', 'yaml', 'yml', 'py', 'ts', 'js', 'html', 'css', 'pdf', 'log'],
                     'Images': ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'],
@@ -1361,12 +1607,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private async switchCwd(newCwd: string): Promise<void> {
         this.selectedCwd = newCwd;
         const dirName = path.basename(newCwd) || newCwd;
-        vscode.window.showInformationMessage(`دایرکتوری فعال به ${dirName} تغییر یافت.`);
+        vscode.window.showInformationMessage(`Active working directory changed to ${dirName}.`);
         
         // Add a clean notice to the chat timeline without wiping history or opening a new chat
         this.addMessage({
             role: 'system',
-            content: `📁 **مسیر کاری به \`${dirName}\` تغییر یافت.** (فرامین و ابزارهای بعدی در این مسیر اجرا می‌شوند)`
+            content: `📁 **Working directory changed to \`${dirName}\`.** (Subsequent commands and tools run here.)`
         });
 
         // Do NOT send any prompt to the model here (a directory change is a local editor context change, not an LLM prompt)
@@ -1416,7 +1662,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         let promptText = text.trim();
         const voiceAttachment = attachments?.find(a => (a.mimeType && a.mimeType.startsWith('audio/')) || (a.name && a.name.endsWith('.wav')));
         if (!promptText && voiceAttachment) {
-            promptText = `[پیام صوتی ضمیمه شده است: ${voiceAttachment.name}]\nلطفاً پیام صوتی پیوست‌شده را بررسی کرده و پاسخ دهید.`;
+            promptText = `[Attached Voice Note: ${voiceAttachment.name}]\nPlease review the attached audio message and respond.`;
         }
 
         this.addMessage({ role: 'user', content: text.trim() || promptText, attachments });
@@ -1471,13 +1717,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 const lastMsg = this.messages[this.messages.length - 1];
                 if (lastMsg && lastMsg.role === 'assistant' && !lastMsg.content && !lastMsg.thinking) {
                     lastMsg.displayKind = 'failed_turn';
-                    lastMsg.content = `خطا در پردازش درخواست: ${errMsg}`;
+                    lastMsg.content = `Request failed: ${errMsg}`;
                     lastMsg.errorMessage = errMsg;
                     lastMsg.errorCode = errMsg.includes('429') ? 'rate_limit' : errMsg.includes('401') ? 'auth_error' : 'error';
                 } else {
                     this.addMessage({ 
                         role: 'assistant', 
-                        content: `خطا در پردازش درخواست: ${errMsg}`,
+                        content: `Request failed: ${errMsg}`,
                         displayKind: 'failed_turn',
                         errorMessage: errMsg,
                         errorCode: errMsg.includes('429') ? 'rate_limit' : errMsg.includes('401') ? 'auth_error' : 'error'
@@ -1569,7 +1815,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (this.view) {
             const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
             const currentCwd = this.getCurrentCwd();
+            const wsCfg = vscode.workspace.getConfiguration('hermes');
             const autoApprove = ctx?.config?.get('autoApprovePermissions', false) || false;
+            const autoSyncOnStartup = wsCfg.get<boolean>('autoSyncOnStartup', true);
+            const cfgLang = wsCfg.get<string>('language', 'en');
+            const language: 'fa' | 'en' = cfgLang === 'fa' ? 'fa' : 'en';
 
             this.view.webview.postMessage({
                 type: 'update',
@@ -1583,11 +1833,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 modelConfig: this.modelConfig,
                 sessions: this.allSessions,
                 skills: this.allSkills,
+                plugins: this.allPlugins,
+                systemStatus: this.systemStatus,
                 agentActivity: this.agentActivity,
                 config: {
                     autoApprove,
+                    autoSyncOnStartup,
+                    language,
                     cwd: currentCwd,
-                    version: this.context.extension?.packageJSON?.version || '1.0.4'
+                    version: this.context.extension?.packageJSON?.version || '1.0.5'
                 }
             });
         }
@@ -1650,11 +1904,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
 
     private getNonce(): string {
-        let text = '';
-        const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-        for (let i = 0; i < 32; i++) {
-            text += possible.charAt(Math.floor(Math.random() * possible.length));
-        }
-        return text;
+        return crypto.randomBytes(16).toString('hex');
     }
 }

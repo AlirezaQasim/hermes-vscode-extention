@@ -392,8 +392,7 @@ body.vscode-light #dashboard-navbar.hud-navbar {
     justify-content: space-between;
     align-items: center;
     gap: 12px;
-    direction: rtl;
-    text-align: right;
+    text-align: start;
 }
 
 .alert-title {
@@ -414,7 +413,6 @@ body.vscode-light #dashboard-navbar.hud-navbar {
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
-    direction: ltr;
 }
 
 .alert-code {
@@ -603,7 +601,7 @@ body.vscode-light #dashboard-navbar.hud-navbar {
 }
 
 .mission-headings {
-    direction: rtl;
+    text-align: center;
     text-align: center;
 }
 
@@ -636,8 +634,7 @@ body.vscode-light #dashboard-navbar.hud-navbar {
     border: 1px solid var(--hermes-border);
     border-radius: 14px;
     padding: 12px 14px;
-    text-align: right;
-    direction: rtl;
+    text-align: start;
     cursor: pointer;
     transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
@@ -655,7 +652,6 @@ body.vscode-light #dashboard-navbar.hud-navbar {
     justify-content: space-between;
     align-items: center;
     margin-bottom: 8px;
-    direction: ltr;
 }
 
 .card-tag {
@@ -710,7 +706,6 @@ body.vscode-light #dashboard-navbar.hud-navbar {
     font-size: 10px;
     color: var(--hermes-text-dim);
     margin-top: 6px;
-    direction: rtl;
 }
 
 .subbar-pill {
@@ -747,7 +742,7 @@ body.vscode-light #dashboard-navbar.hud-navbar {
     color: var(--hermes-text-dim);
     margin-bottom: 2px;
     font-weight: 600;
-    text-align: right;
+    text-align: start;
 }
 
 .user-bubble-content {
@@ -825,10 +820,9 @@ body.vscode-light .user-bubble-content {
     flex-direction: column;
     gap: 8px;
     margin: 8px 0;
-    padding-right: 12px;
-    border-right: 2px solid rgba(255, 255, 255, 0.1);
-    direction: rtl;
-    text-align: right;
+    padding-inline-start: 12px;
+    border-inline-start: 2px solid rgba(255, 255, 255, 0.1);
+    text-align: start;
 }
 
 .timeline-step {
@@ -910,8 +904,7 @@ body.vscode-light .user-bubble-content {
     background: linear-gradient(135deg, rgba(168, 85, 247, 0.12) 0%, rgba(20, 16, 28, 0.8) 100%);
     border: 1px solid rgba(168, 85, 247, 0.35);
     margin: 8px 0;
-    direction: rtl;
-    text-align: right;
+    text-align: start;
 }
 
 .learned-skill-icon {
@@ -940,7 +933,6 @@ body.vscode-light .user-bubble-content {
     font-size: 10px;
     color: var(--hermes-text-dim);
     margin: 4px 0;
-    direction: rtl;
 }
 
 /* Thinking Box (Obsidian-Gold Design) */
@@ -1212,7 +1204,6 @@ body.vscode-light .command-capsule {
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    direction: rtl;
 }
 
 .capsule-slash-tag {
@@ -1248,8 +1239,8 @@ body.vscode-light .command-capsule {
     min-height: 28px;
     max-height: 140px;
     line-height: 1.45;
-    direction: rtl;
-    text-align: right;
+    unicode-bidi: plaintext;
+    text-align: start;
     font-family: inherit;
 }
 
@@ -1599,8 +1590,7 @@ body.vscode-light .command-capsule {
     padding: 10px 12px;
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
     z-index: 1000;
-    direction: rtl;
-    text-align: right;
+    text-align: start;
     backdrop-filter: blur(14px);
     animation: fadeIn 0.15s ease-out;
 }
@@ -1670,7 +1660,6 @@ body.vscode-light .command-capsule {
     padding: 10px;
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
     z-index: 1000;
-    direction: rtl;
     animation: fadeIn 0.15s ease-out;
 }
 
@@ -2298,7 +2287,7 @@ body.vscode-light .settings-card.obsidian-card {
     border-radius: 8px;
     color: #f1f5f9;
     cursor: pointer;
-    text-align: right;
+    text-align: start;
     transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -2666,8 +2655,7 @@ input:checked + .slider:before {
     font-size: 12px;
     line-height: 1.5;
     color: var(--hermes-text);
-    direction: rtl;
-    text-align: right;
+    text-align: start;
 }
 
 .modal-callout {
@@ -2675,8 +2663,7 @@ input:checked + .slider:before {
     line-height: 1.5;
     border-radius: 6px;
     padding: 10px 12px;
-    direction: rtl;
-    text-align: right;
+    text-align: start;
     background: rgba(245, 185, 66, 0.08);
     border: 1px solid rgba(245, 185, 66, 0.25);
     color: var(--hermes-gold);
@@ -2965,8 +2952,7 @@ pre, code, .alert-code, .env-info-val, .pill-name, .model-tag, .cmd-prefix, .too
     display: flex;
     align-items: center;
     gap: 6px;
-    direction: rtl;
-    text-align: right;
+    text-align: start;
 }
 
 .tool-output-content {
@@ -3248,7 +3234,7 @@ pre, code, .alert-code, .env-info-val, .pill-name, .model-tag, .cmd-prefix, .too
     border-radius: 4px;
     color: var(--hermes-text);
     font-size: 11.5px;
-    text-align: left;
+    text-align: start;
     cursor: pointer;
     width: 100%;
     transition: all 0.15s ease;
@@ -4223,6 +4209,288 @@ pre, code {
     font-weight: 700;
     font-family: var(--vscode-editor-font-family, monospace);
     font-size: 11px;
+}
+
+/* ==========================================================================
+   v1.0.5 — Bidi Isolation, Dynamic Sync Capsule, Diff Lines, Modals & Status
+   ========================================================================== */
+
+.bidi-plaintext {
+    unicode-bidi: plaintext;
+    text-align: start;
+}
+
+.hud-status-pill.syncing {
+    border-color: rgba(245, 185, 66, 0.55);
+    background: rgba(245, 185, 66, 0.14);
+    color: var(--hermes-gold, #f5b942);
+}
+
+.sync-pill-icon {
+    display: inline-block;
+    font-size: 11px;
+    line-height: 1;
+    animation: hermesSpin 0.85s linear infinite;
+}
+
+/* Diff line highlighting (inspired by Hermes v1.1.0 diff-lines.tsx) */
+.diff-view {
+    display: flex;
+    flex-direction: column;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    line-height: 1.45;
+    border-radius: 8px;
+    overflow-x: auto;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 6px 0;
+}
+
+.diff-line {
+    padding: 0 10px;
+    white-space: pre;
+}
+
+.diff-add {
+    background: rgba(34, 197, 94, 0.14);
+    color: #86efac;
+}
+
+.diff-del {
+    background: rgba(239, 68, 68, 0.15);
+    color: #fca5a5;
+}
+
+.diff-hunk {
+    background: rgba(59, 130, 246, 0.14);
+    color: #93c5fd;
+    font-weight: 600;
+}
+
+.diff-ctx {
+    color: var(--hermes-text-muted, #cbd5e1);
+}
+
+/* Modal form & UX Movement standard anatomy */
+.modal-form-card {
+    max-width: 440px;
+    width: calc(100% - 24px);
+}
+
+.modal-header-split {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.modal-header-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.modal-close-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--hermes-text-muted, #94a3b8);
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.modal-close-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--hermes-text, #f8fafc);
+    border-color: rgba(255, 255, 255, 0.12);
+}
+
+.modal-form-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 60vh;
+    overflow-y: auto;
+}
+
+.skill-textarea {
+    resize: vertical;
+    min-height: 110px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11.5px;
+    line-height: 1.5;
+}
+
+.panel-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.btn-primary-subtle {
+    border-color: rgba(245, 185, 66, 0.45) !important;
+    background: rgba(245, 185, 66, 0.14) !important;
+    color: var(--hermes-gold, #f5b942) !important;
+}
+
+.btn-primary-subtle:hover:not(:disabled) {
+    background: rgba(245, 185, 66, 0.24) !important;
+}
+
+/* Environment Sync Card & Hermes Core System Status Grid */
+.env-sync-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 10px;
+    background: rgba(245, 185, 66, 0.06);
+    border: 1px solid rgba(245, 185, 66, 0.22);
+}
+
+.env-sync-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.env-sync-meta {
+    font-size: 10.5px;
+    color: var(--hermes-text-muted, #94a3b8);
+}
+
+.setting-divider {
+    margin-top: 12px;
+    border-top: 1px solid var(--hermes-border);
+    padding-top: 12px;
+}
+
+.form-group-divider {
+    margin-top: 14px;
+    border-top: 1px solid var(--hermes-border);
+    padding-top: 12px;
+}
+
+.inline-meta-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.btn-icon-subtle {
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    font-size: 12px;
+    opacity: 0.85;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+
+.btn-icon-subtle:hover:not(:disabled) {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.accent-tag {
+    color: var(--hermes-gold, #f5b942);
+}
+
+.system-status-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.system-status-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.system-status-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 11px;
+}
+
+.status-label {
+    color: var(--hermes-text-muted, #94a3b8);
+    font-size: 10.5px;
+}
+
+.status-val {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--hermes-text, #f1f5f9);
+}
+
+.status-dot-ok {
+    color: #4ade80;
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.status-dot-miss {
+    color: #94a3b8;
+    font-size: 10.5px;
+    white-space: nowrap;
+}
+
+.spinning {
+    display: inline-block;
+    animation: hermesSpin 0.8s linear infinite;
+}
+
+/* Reset semantic button overrides inside Command Palette */
+button.popup-item {
+    width: 100%;
+    text-align: start;
+    background: transparent;
+    border: none;
+    color: inherit;
+    font: inherit;
+}
+
+button.popup-close-hint {
+    background: transparent;
+    border: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+
+button.popup-close-hint:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.btn-live-sync {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
 }
 
 

@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store';
 import type { ModelConfigData } from '../types';
 import { postToHost, showToast } from './uiStore';
+import { t } from '../i18n';
 
 export const modelConfigStore = writable<ModelConfigData | null>(null);
 export const selectedProviderId = writable<string>('openrouter');
@@ -21,7 +22,7 @@ export function applyModelConfig(provider: string, model: string, apiKey?: strin
         baseUrl: baseUrl || '-',
         reasoningEffort: reasoningEffort || 'high'
     });
-    showToast('تنظیمات مدل و سطح استدلال با موفقیت ذخیره شد.');
+    showToast(t('models.saveToast'));
 }
 
 export function applyReasoningEffort(effort: string): void {
@@ -30,5 +31,5 @@ export function applyReasoningEffort(effort: string): void {
         type: 'updateReasoningEffort',
         effort
     });
-    showToast(`سطح استدلال روی "${effort}" تنظیم شد`);
+    showToast(t('models.effortToast', { effort }));
 }
