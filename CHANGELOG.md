@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-27
+
+### Added
+- **Floating Frosted-Glass Chrome & Sticky `Tasks & Activity` Strip:** Chat timeline now spans full height behind floating frosted-glass `HudNavbar` and `CommandCapsule` (with `ResizeObserver` padding sync and the redundant bottom version strip removed). Replaced the single-purpose subagent bar with a sticky 1-line `Tasks & Activity` strip featuring 3 tabs (`Plan / Tasks` live from ACP `plan` & Hermes `todo`, `Tools`, `Subagents`), bounded high-opacity drawer (`max-height: 220px`), `📌` Pin mode docking chat underneath, and deliberate-scroll auto-collapse (`>40px`, ignoring streaming auto-scroll) when unpinned.
+- **Clamped Floating Popovers & CSS Container Queries:** Added `src/ui/webview/utils/floatingPosition.ts` (`position: fixed` horizontal clamping, vertical flip, and `ResizeObserver` sync) across `+` Action Dock, `HudNavbar` drawer, `Telemetry HUD`, and `CWD` dropdown, plus `@container hermes-app` breakpoints (`260px` / `360px` / `540px` / `720px`).
+- **Modular Webview Host Architecture:** Decomposed `src/ui/chatView.ts` (`2,059` → `~730` lines) into focused controllers (`webviewHtmlBuilder`, `syncController`, `marketplaceController`, `voiceController`, `sessionController`, `watcherCoordinator`) and strict runtime RPC guard (`rpcGuard.ts`).
+- **Interactive Inline Diff Approval (`edit_approval`):** `PermissionHandler` now routes visible tool/edit requests directly into full-width Diff approval cards in the chat timeline with `Deny`, `Allow Session` (scoped per session), and `Approve Edit` actions (with safe fallback to VS Code prompts when hidden).
+- **Autonomous Goal Mode, Live `@` Context, MCP Servers & Sketch → PNG:** Added toggleable workspace-scoped Goal Mode (`🚀`), live VS Code context collectors (`@file`, `@selection`, `@problems`, `@git`), shared `config.yaml` `MCP Servers` panel (`McpService` + `McpPanel.svelte`, zero separate DB), and lightweight native HTML5 `<canvas>` `Sketch / Wireframe → PNG` modal with Vision-capability warning.
+- **Quick Model Swap Recovery:** Added one-click inline model swap dropdown on `404` / `401` / `429` error cards plus non-blocking stale-model warnings before sending.
+
+### Fixed
+- **Cohesive Palette & Border Hierarchy:** Unified resting `1px` neutral borders with hover-only Obsidian-Gold glow on clickable chrome, Violet accents for AI/actions, semantic-only status hues, warm Gold user bubble tint, zero neon hover on message bubbles/static Diff cards, and eliminated jarring bright-blue `--primary` clashes and the vanishing `.tasks-strip` hover border bug.
+- **Resolved `${workspaceFolder}` CWD Pill & Dead Code Cleanup:** Resolved workspace folder path properly via `getHermesSafeCwd()` so raw `${workspaceFolder}` never appears in the UI, deleted obsolete `src/ui/chatView.js` (`1,364` lines), and removed deprecated `ts-jest` config options.
+
 ## [1.0.6] - 2026-12-27
 
 ### Added

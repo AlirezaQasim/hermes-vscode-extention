@@ -25,6 +25,10 @@
         connectorsListStore,
         connectorsMetaStore,
         connectorConnectingStore,
+        mcpServersStore,
+        planTasksStore,
+        tasksDrawerOpenStore,
+        tasksPinnedStore,
         systemStatusStore,
         postToHost
     } from '../state/uiStore';
@@ -46,16 +50,43 @@
     import { locale, direction, tStore as t } from '../i18n';
 
     import HudNavbar from './hud/HudNavbar.svelte';
+    import TasksActivityStrip from './hud/TasksActivityStrip.svelte';
     import MissionHub from './chat/MissionHub.svelte';
     import ChatTimeline from './chat/ChatTimeline.svelte';
     import CommandCapsule from './chat/CommandCapsule.svelte';
+    import SketchModal from './chat/SketchModal.svelte';
     import SessionsPanel from './panels/SessionsPanel.svelte';
     import SkillsPanel from './panels/SkillsPanel.svelte';
     import PluginsPanel from './panels/PluginsPanel.svelte';
     import ConnectorsPanel from './panels/ConnectorsPanel.svelte';
+    import McpPanel from './panels/McpPanel.svelte';
     import ModelsPanel from './panels/ModelsPanel.svelte';
 
     let lastHostLanguage = null;
+    let topStackEl;
+    let headerWrapEl;
+    let tasksStripComp;
+    let composerDockEl;
+    let timelineTopPad = 68;
+    let timelineBottomPad = 128;
+
+    function syncOverlayPadding() {
+        const hdrH = headerWrapEl ? headerWrapEl.offsetHeight : 50;
+        const dockVisible = $activeTab === 'chat' && tasksStripComp;
+        const collapsedH = dockVisible && typeof tasksStripComp.getCollapsedHeight === 'function'
+            ? tasksStripComp.getCollapsedHeight()
+            : 0;
+        const fullTopH = topStackEl ? topStackEl.offsetHeight : hdrH;
+        const topUsed = $tasksPinnedStore && $tasksDrawerOpenStore && dockVisible
+            ? fullTopH
+            : hdrH + (collapsedH > 0 ? collapsedH + 6 : 0);
+        timelineTopPad = Math.max(58, topUsed + 16);
+        timelineBottomPad = Math.max(108, (composerDockEl ? composerDockEl.offsetHeight : 96) + 16);
+    }
+
+    $: if ($activeTab || $tasksPinnedStore !== undefined || $tasksDrawerOpenStore !== undefined) {
+        if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(syncOverlayPadding);
+    }
 
     function syncLocaleFromHost(hostLang) {
         if (hostLang !== 'fa' && hostLang !== 'en') return;
@@ -258,6 +289,27 @@
                 return;
             }
 
+            if (data.type === 'planUpdate') {
+                if (Array.isArray(data.planTasks)) planTasksStore.set(data.planTasks);
+                return;
+            }
+
+            if (data.type === 'mcpServersList') {
+                if (Array.isArray(data.servers)) mcpServersStore.set(data.servers);
+                return;
+            }
+
+            if (data.type === 'mcpToggleResult') {
+                if (Array.isArray(data.servers)) mcpServersStore.set(data.servers);
+                if (!data.success && data.error) showToast(`⚠️ ${data.error}`);
+                return;
+            }
+
+            if (data.type === 'contextEmpty') {
+                showToast(`⚠️ ${$t('ctx.empty', { kind: `@${data.kind || 'context'}` })}`);
+                return;
+            }
+
             if (data.type === 'pluginActionResult') {
                 if (data.success) showToast($t('plugins.actionDone', { name: data.name || '' }));
                 else showToast(`⚠️ ${$t('plugins.actionError', { error: data.output || '' })}`);
@@ -310,6 +362,8 @@
             if (data.skills !== undefined) $skillsList = data.skills;
             if (data.plugins !== undefined) $pluginsListStore = data.plugins;
             if (data.connectors !== undefined) $connectorsListStore = data.connectors;
+            if (data.mcpServers !== undefined) mcpServersStore.set(data.mcpServers);
+            if (data.planTasks !== undefined) planTasksStore.set(data.planTasks);
             if (data.systemStatus !== undefined) $systemStatusStore = data.systemStatus;
             if (data.config) {
                 $autoApproveSetting = Boolean(data.config.autoApprove);
@@ -324,9 +378,19 @@
         window.addEventListener('click', handleOutsideClick);
         postToHost({ type: 'getModelConfig' });
 
+        let overlayRO = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            overlayRO = new ResizeObserver(() => syncOverlayPadding());
+            if (topStackEl) overlayRO.observe(topStackEl);
+            if (headerWrapEl) overlayRO.observe(headerWrapEl);
+            if (composerDockEl) overlayRO.observe(composerDockEl);
+        }
+        syncOverlayPadding();
+
         return () => {
             window.removeEventListener('message', handleMessage);
             window.removeEventListener('click', handleOutsideClick);
+            if (overlayRO) overlayRO.disconnect();
         };
     });
 
@@ -349,9 +413,22 @@
     }
 </script>
 
-<div id="app-container" lang={$locale} dir={$direction}>
-    <!-- Redesigned Compact HUD Navbar with Hover Navigation Drawer & Notification Bell -->
-    <HudNavbar />
+<div id="app-container" class="hermes-app-container" lang={$locale} dir={$direction}>
+    <!-- Floating Glass Top Stack (Header + Sticky 1-line Tasks & Activity Strip on Chat tab) -->
+    <div id="top-overlay-stack" class="top-overlay-stack" bind:this={topStackEl}>
+        <div bind:this={headerWrapEl} class="top-header-wrap">
+            <HudNavbar />
+        </div>
+        {#if $activeTab === 'chat'}
+            <div class="top-tasks-wrap">
+                <TasksActivityStrip
+                    bind:this={tasksStripComp}
+                    on:toggle={() => requestAnimationFrame(syncOverlayPadding)}
+                    on:layoutChange={() => requestAnimationFrame(syncOverlayPadding)}
+                />
+            </div>
+        {/if}
+    </div>
 
     <!-- Lightweight Notification Tray Panel (replaces colliding toast spam) -->
     {#if $isNotifTrayOpen}
@@ -426,42 +503,55 @@
         </div>
     {/if}
 
-    <!-- Tab 1: Chat View -->
-    <main id="tab-chat" class="tab-panel {$activeTab === 'chat' ? 'active' : ''}">
+    <!-- Tab 1: Chat View (full-height scrolling timeline behind floating glass header & composer) -->
+    <main id="tab-chat" class="tab-panel tab-chat-floating {$activeTab === 'chat' ? 'active' : ''}">
         {#if $messages.length === 0}
-            <div id="messages-container" class="messages-container">
+            <div
+                id="messages-container"
+                class="messages-container timeline-scroll-glass"
+                style="padding-top: {timelineTopPad}px; padding-bottom: {timelineBottomPad}px;"
+            >
                 <MissionHub />
             </div>
         {:else}
-            <ChatTimeline />
+            <ChatTimeline topPadding={timelineTopPad} bottomPadding={timelineBottomPad} />
         {/if}
-        <CommandCapsule />
+        <div id="glass-composer-dock" class="glass-composer-dock" bind:this={composerDockEl}>
+            <CommandCapsule />
+        </div>
     </main>
 
     <!-- Tab 2: Sessions Panel -->
-    <main id="tab-sessions" class="tab-panel {$activeTab === 'sessions' ? 'active' : ''}">
+    <main id="tab-sessions" class="tab-panel tab-panel-padded {$activeTab === 'sessions' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
         <SessionsPanel />
     </main>
 
     <!-- Tab 3: Skills Panel -->
-    <main id="tab-skills" class="tab-panel {$activeTab === 'skills' ? 'active' : ''}">
+    <main id="tab-skills" class="tab-panel tab-panel-padded {$activeTab === 'skills' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
         <SkillsPanel />
     </main>
 
     <!-- Tab 4: Plugins Panel -->
-    <main id="tab-plugins" class="tab-panel {$activeTab === 'plugins' ? 'active' : ''}">
+    <main id="tab-plugins" class="tab-panel tab-panel-padded {$activeTab === 'plugins' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
         <PluginsPanel />
     </main>
 
     <!-- Tab 5: Connectors Panel -->
-    <main id="tab-connectors" class="tab-panel {$activeTab === 'connectors' ? 'active' : ''}">
+    <main id="tab-connectors" class="tab-panel tab-panel-padded {$activeTab === 'connectors' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
         <ConnectorsPanel />
     </main>
 
-    <!-- Tab 6: Models & Settings Panel -->
-    <main id="tab-models" class="tab-panel {$activeTab === 'models' || $activeTab === 'settings' ? 'active' : ''}">
+    <!-- Tab 6: MCP Servers Panel -->
+    <main id="tab-mcp" class="tab-panel tab-panel-padded {$activeTab === 'mcp' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
+        <McpPanel />
+    </main>
+
+    <!-- Tab 7: Models & Settings Panel -->
+    <main id="tab-models" class="tab-panel tab-panel-padded {$activeTab === 'models' || $activeTab === 'settings' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
         <ModelsPanel />
     </main>
+
+    <SketchModal />
 
     <!-- Confirmation Modal Overlay -->
     {#if $modalStore.open}

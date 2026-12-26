@@ -1,43 +1,105 @@
 <script>
     import { onMount, afterUpdate } from 'svelte';
     import { messages, isStreaming } from '../../state/chatStore';
-    import { activeTab, agentActivity } from '../../state/uiStore';
+    import {
+        activeTab,
+        agentActivity,
+        postToHost,
+        showToast,
+        tasksDrawerOpenStore,
+        tasksPinnedStore
+    } from '../../state/uiStore';
+    import { modelConfigStore } from '../../state/modelStore';
     import { tStore as t } from '../../i18n';
+
+    export let topPadding = 68;
+    export let bottomPadding = 120;
 
     let timelineContainer;
     let prevMessageCount = 0;
     let prevLastMsgId = '';
     let shouldAutoScroll = true;
-    let isSubagentPanelOpen = false;
+    let isProgrammaticScroll = false;
+    let lastDrawerOpenScrollTop = 0;
+    let wasDrawerOpen = false;
+    let swapChoices = {};
 
-    $: subagentCalls = (() => {
+    // Record scrollTop whenever unpinned drawer opens so deliberate scroll > 40px dismisses it
+    $: if ($tasksDrawerOpenStore && !wasDrawerOpen) {
+        wasDrawerOpen = true;
+        lastDrawerOpenScrollTop = timelineContainer ? timelineContainer.scrollTop : 0;
+    } else if (!$tasksDrawerOpenStore) {
+        wasDrawerOpen = false;
+    }
+
+    // Build quick-swap candidate models for 404/401/429 recovery cards
+    $: quickSwapCandidates = (() => {
+        const curModel = $modelConfigStore?.current?.model || '';
         const list = [];
-        for (const msg of $messages) {
-            if (!msg.toolCalls || !Array.isArray(msg.toolCalls)) continue;
-            for (const tc of msg.toolCalls) {
-                const nm = (tc.name || tc.title || '').toLowerCase();
-                if (nm.includes('delegate') || nm.includes('subagent') || nm.includes('spawn_agent')) {
-                    list.push(tc);
+        for (const p of ($modelConfigStore?.providers || [])) {
+            const hasAccess = p.keyStatus === 'valid' || p.keyStatus === 'oauth' || p.keyStatus === 'local' || p.hasKey;
+            for (const m of (p.models || [])) {
+                if (m.id === curModel) continue;
+                const isFree = (m.tag || '').toLowerCase().includes('free') || m.id.includes(':free');
+                if (hasAccess || isFree) {
+                    list.push({ provider: p.id, model: m.id, label: `${m.name || m.id} (${p.id})` });
                 }
+                if (list.length >= 16) return list;
             }
         }
         return list;
     })();
-    $: subagentsRunning = subagentCalls.filter((tc) => tc.status === 'running').length;
-    $: subagentsDone = subagentCalls.filter((tc) => tc.status === 'done' || tc.status === 'completed').length;
-    $: subagentsError = subagentCalls.filter((tc) => tc.status === 'error' || tc.status === 'failed').length;
+
+    function handleQuickSwap(msgId) {
+        const picked = swapChoices[msgId] || (quickSwapCandidates[0] ? `${quickSwapCandidates[0].provider}::${quickSwapCandidates[0].model}` : '');
+        if (!picked) {
+            $activeTab = 'models';
+            return;
+        }
+        const [provider, ...rest] = picked.split('::');
+        const model = rest.join('::');
+        if (provider && model) {
+            postToHost({ type: 'quickSwapModel', provider, model });
+            showToast($t('chat.swappingModel', { model }));
+        }
+    }
+
+    function sendPermissionDecision(requestId, decision) {
+        postToHost({ type: 'permissionDecision', requestId, decision });
+    }
+
+    function formatTime(ts) {
+        if (!ts) return '';
+        try {
+            const d = ts instanceof Date ? ts : new Date(ts);
+            if (isNaN(d.getTime())) return '';
+            return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } catch {
+            return '';
+        }
+    }
 
     function handleScroll() {
         if (!timelineContainer) return;
         const distFromBottom = timelineContainer.scrollHeight - timelineContainer.scrollTop - timelineContainer.clientHeight;
         shouldAutoScroll = distFromBottom < 100;
+
+        if (!isProgrammaticScroll && $tasksDrawerOpenStore && !$tasksPinnedStore) {
+            if (Math.abs(timelineContainer.scrollTop - lastDrawerOpenScrollTop) > 40) {
+                tasksDrawerOpenStore.set(false);
+            }
+        }
     }
 
     function scrollToBottom(force = false) {
         if (timelineContainer && (force || shouldAutoScroll)) {
             requestAnimationFrame(() => {
                 if (timelineContainer) {
+                    isProgrammaticScroll = true;
                     timelineContainer.scrollTop = timelineContainer.scrollHeight;
+                    requestAnimationFrame(() => {
+                        isProgrammaticScroll = false;
+                    });
                 }
             });
         }
@@ -221,66 +283,79 @@
     });
 </script>
 
-<div id="messages-container" class="messages-container" bind:this={timelineContainer} on:scroll={handleScroll}>
-    {#if subagentCalls.length > 0}
-        <div class="subagent-summary-bar" role="region" aria-label={$t('subagents.title')}>
-            <button type="button" class="subagent-summary-toggle" on:click={() => (isSubagentPanelOpen = !isSubagentPanelOpen)}>
-                <span class="subagent-summary-left">
-                    <span>🤖</span>
-                    <span class="subagent-summary-title">{$t('subagents.count', { count: subagentCalls.length })}</span>
-                </span>
-                <span class="subagent-summary-pills">
-                    {#if subagentsRunning > 0}
-                        <span class="subagent-pill running">{subagentsRunning} {$t('subagents.running')}</span>
-                    {/if}
-                    {#if subagentsDone > 0}
-                        <span class="subagent-pill done">{subagentsDone} {$t('subagents.done')}</span>
-                    {/if}
-                    {#if subagentsError > 0}
-                        <span class="subagent-pill error">{subagentsError} {$t('subagents.error')}</span>
-                    {/if}
-                    <span class="subagent-caret">{isSubagentPanelOpen ? '▴' : '▾'}</span>
-                </span>
-            </button>
-            {#if isSubagentPanelOpen}
-                <div class="subagent-summary-list">
-                    {#each subagentCalls as sa (sa.id)}
-                        <div class="subagent-summary-item">
-                            <span class="bidi-plaintext" dir="auto">{sa.title || sa.args?.goal || sa.args?.task || sa.name}</span>
-                            <span class="subagent-pill {sa.status === 'running' ? 'running' : sa.status === 'error' || sa.status === 'failed' ? 'error' : 'done'}">
-                                {sa.status === 'running' ? $t('subagents.running') : sa.status === 'error' || sa.status === 'failed' ? $t('subagents.error') : $t('subagents.done')}
-                            </span>
-                        </div>
-                    {/each}
-                </div>
-            {/if}
-        </div>
-    {/if}
+<div
+    id="messages-container"
+    class="messages-container timeline-scroll-glass"
+    style="padding-top: {topPadding}px; padding-bottom: {bottomPadding}px;"
+    bind:this={timelineContainer}
+    on:scroll={handleScroll}
+>
     {#each $messages as msg (msg.id)}
-        {#if msg.role === 'user'}
-            <div class="message role-user" data-id={msg.id}>
-                <div class="user-bubble-header">
-                    <span class="user-label">{$t('chat.you')}</span>
-                </div>
-                {#if msg.attachments && msg.attachments.length > 0}
-                    <div class="message-attachments-row">
-                        {#each msg.attachments as att}
-                            <div class="message-attachment-pill">
-                                {#if att.type === 'image'}
-                                    <span class="attachment-icon">🖼️</span>
-                                    {#if att.data}
-                                        <img src="data:{att.mimeType || 'image/png'};base64,{att.data}" alt={att.name} class="attachment-thumb" />
-                                    {/if}
-                                {:else}
-                                    <span class="attachment-icon">📄</span>
-                                {/if}
-                                <span class="attachment-name"><bdi>{att.name}</bdi></span>
-                            </div>
-                        {/each}
+        {#if msg.displayKind === 'edit_approval' && msg.permission}
+            <div class="message role-edit-approval bubble-in" data-id={msg.id}>
+                <div class="edit-approval-card">
+                    <div class="edit-approval-header">
+                        <span class="edit-approval-title">
+                            <span class="edit-approval-glyph">⚚</span>
+                            <bdi>{msg.permission.targetPath || msg.permission.title}</bdi>
+                        </span>
+                        <span class="status-badge badge-{msg.permission.decision === 'denied' ? 'error' : msg.permission.decision === 'approved' || msg.permission.decision === 'session' ? 'done' : 'warn'}">
+                            {msg.permission.decision === 'denied'
+                                ? $t('approval.denied')
+                                : msg.permission.decision === 'session'
+                                ? $t('approval.allowedSession')
+                                : msg.permission.decision === 'approved'
+                                ? $t('approval.approved')
+                                : $t('approval.pending')}
+                        </span>
                     </div>
-                {/if}
-                <div class="user-bubble-content bidi-plaintext" dir="auto">
-                    {@html renderMarkdown(msg.content)}
+                    {#if msg.permission.command}
+                        <div class="edit-approval-cmd" dir="ltr"><code>{msg.permission.command}</code></div>
+                    {/if}
+                    {#if msg.permission.diffText}
+                        <pre class="tool-result-pre diff-view edit-approval-diff" dir="ltr"><code>{@html renderDiffLines(msg.permission.diffText)}</code></pre>
+                    {/if}
+                    {#if !msg.permission.decision || msg.permission.decision === 'pending'}
+                        <div class="edit-approval-actions">
+                            <button type="button" class="approval-btn chrome-pill" on:click={() => sendPermissionDecision(msg.permission.requestId, 'deny')}>
+                                {$t('approval.deny')}
+                            </button>
+                            <button type="button" class="approval-btn chrome-pill" on:click={() => sendPermissionDecision(msg.permission.requestId, 'allow_session')}>
+                                {$t('approval.allowSession')}
+                            </button>
+                            <button type="button" class="approval-btn accent-gold-btn" on:click={() => sendPermissionDecision(msg.permission.requestId, 'allow_once')}>
+                                {$t('approval.approve')}
+                            </button>
+                        </div>
+                    {/if}
+                </div>
+            </div>
+        {:else if msg.role === 'user'}
+            <div class="message-row row-user bubble-in" data-id={msg.id}>
+                <div class="message role-user user-bubble">
+                    {#if msg.attachments && msg.attachments.length > 0}
+                        <div class="message-attachments-row">
+                            {#each msg.attachments as att}
+                                <div class="message-attachment-pill">
+                                    {#if att.type === 'image'}
+                                        <span class="attachment-icon">🖼️</span>
+                                        {#if att.data}
+                                            <img src="data:{att.mimeType || 'image/png'};base64,{att.data}" alt={att.name} class="attachment-thumb" />
+                                        {/if}
+                                    {:else}
+                                        <span class="attachment-icon">📄</span>
+                                    {/if}
+                                    <span class="attachment-name"><bdi>{att.name}</bdi></span>
+                                </div>
+                            {/each}
+                        </div>
+                    {/if}
+                    <div class="user-bubble-content bidi-plaintext" dir="auto">
+                        {@html renderMarkdown(msg.content)}
+                    </div>
+                    {#if msg.timestamp}
+                        <div class="bubble-time" dir="ltr">{formatTime(msg.timestamp)}</div>
+                    {/if}
                 </div>
             </div>
         {:else if isToolMessage(msg)}
@@ -341,7 +416,23 @@
                             {/if}
                         </div>
                         <div class="failed-turn-actions">
-                            <button type="button" class="btn-change-model" on:click={() => $activeTab = 'models'}>
+                            {#if quickSwapCandidates.length > 0 && (msg.errorCode === 'not_found' || msg.errorCode === 'rate_limit' || msg.errorCode === 'auth_error' || (msg.errorMessage && /(404|401|429)/.test(msg.errorMessage)))}
+                                <div class="quick-swap-row">
+                                    <select
+                                        class="quick-swap-select chrome-pill"
+                                        value={swapChoices[msg.id] || `${quickSwapCandidates[0].provider}::${quickSwapCandidates[0].model}`}
+                                        on:change={(e) => (swapChoices = { ...swapChoices, [msg.id]: e.currentTarget.value })}
+                                    >
+                                        {#each quickSwapCandidates as opt (`${opt.provider}::${opt.model}`)}
+                                            <option value={`${opt.provider}::${opt.model}`}>{opt.label}</option>
+                                        {/each}
+                                    </select>
+                                    <button type="button" class="btn-quick-swap accent-gold-btn" on:click={() => handleQuickSwap(msg.id)}>
+                                        ↻ {$t('chat.quickSwapBtn')}
+                                    </button>
+                                </div>
+                            {/if}
+                            <button type="button" class="btn-change-model chrome-pill" on:click={() => ($activeTab = 'models')}>
                                 ⚙️ {$t('chat.changeModelBtn')}
                             </button>
                         </div>
@@ -349,7 +440,7 @@
                 </div>
             </div>
         {:else}
-            <div class="message role-assistant" data-id={msg.id}>
+            <div class="message role-assistant bubble-in" data-id={msg.id}>
                 <div class="assistant-header-row">
                     <div class="assistant-avatar">⚚</div>
                     <span class="assistant-name">{$t('chat.hermes')}</span>
@@ -364,6 +455,8 @@
                             {:else}
                                 {$t('chat.status.responding')}
                             {/if}
+                        {:else if msg.timestamp}
+                            <span dir="ltr">{formatTime(msg.timestamp)}</span>
                         {:else}
                             {$t('chat.smartReply')}
                         {/if}

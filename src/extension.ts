@@ -231,6 +231,7 @@ export async function deactivate(): Promise<void> {
     extensionContext?.skillService.dispose();
     extensionContext?.pluginService.dispose();
     extensionContext?.connectorService.dispose();
+    extensionContext?.chatProvider.dispose();
     extensionContext?.logger.info('Hermes Agent extension deactivated');
 }
 
@@ -321,6 +322,9 @@ async function connectToHermes(): Promise<void> {
 
         const autoApprove = ctx.config.get('autoApprovePermissions', false);
         client.setAutoApprove(autoApprove);
+        ctx.permissionHandler.setInlineApprovalHandler(async (request, reqKey) => {
+            return await ctx.chatProvider.requestInlinePermission(request, reqKey);
+        });
         client.setPermissionRequestHandler(async (request) => {
             return await ctx.permissionHandler.handleRequest(request);
         });
@@ -472,7 +476,9 @@ async function createNewSession(): Promise<void> {
     if (!ctx || !ctx.client) return;
 
     try {
-        const cwd = ctx.config.get('cwd', vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || process.cwd());
+        const workspaceCwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const cwd = getHermesSafeCwd(ctx.config.get('cwd', '${workspaceFolder}'), workspaceCwd);
+        ctx.permissionHandler.clearSessionAllowlist();
         const session = await ctx.client.createSession(cwd);
         ctx.currentSessionId = session.sessionId;
         ctx.sessionManager.setCurrentSession(session.sessionId);

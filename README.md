@@ -1,11 +1,11 @@
 # Hermes Agent VS Code Extension
 
-[![Version](https://img.shields.io/badge/version-1.0.6-gold.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-1.2.0-gold.svg)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.txt)
 [![Protocol](https://img.shields.io/badge/Protocol-ACP%20v1%20(JSON--RPC%202.0)-emerald.svg)](https://agentclientprotocol.com/)
 [![Frontend](https://img.shields.io/badge/Frontend-Svelte%204-ff3e00.svg)](https://svelte.dev/)
 [![Language](https://img.shields.io/badge/Language-TypeScript%205-3178c6.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/Tests-65%20Passed-brightgreen.svg)](test/)
+[![Tests](https://img.shields.io/badge/Tests-77%20Passed-brightgreen.svg)](test/)
 
 The official Visual Studio Code extension for [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research — the self-improving AI coding agent featuring persistent memory, autonomous skill synthesis, and multi-platform messaging gateway.
 
@@ -36,6 +36,14 @@ This project is built in adherence to modern open-source software engineering st
 * **🧠 Zero-RAM On-Demand Skills:** Instant skill discovery directly from disk (`~/.hermes/skills/`) with visual badges for **🌟 Learned Skills** synthesized autonomously by Hermes.
 * **🔄 Hot-Reload Configuration:** Built-in filesystem watcher detecting manual changes in `%LOCALAPPDATA%\hermes\config.yaml` and `.env` without requiring extension reloads.
 * **🌐 Dynamic Language Switching:** Seamlessly toggle between Persian and English directly from Settings.
+* **🫧 Floating Glass Layout & Sticky `Tasks & Activity` Strip (`v1.2.0`):** Full-height chat timeline behind floating frosted-glass header & prompt capsule (`ResizeObserver`-synced padding), sticky 1-line `Tasks & Activity` strip (`Plan / Tasks`, `Tools`, `Subagents`) with Pin mode (`📌`) and deliberate-scroll auto-collapse, clamped floating menus (`floatingPosition.ts` + `@container`), inline `edit_approval` Diff cards, Autonomous Goal Mode (`🚀`), live `@file` / `@selection` / `@problems` / `@git` context, shared `config.yaml` `MCP Servers` panel, Quick Model Swap on `404`/`401`/`429`, and native `<canvas>` `Sketch → PNG`.
+
+### Compatibility Matrix
+
+| Extension Version | Hermes Agent Core | Protocol | Tests |
+| :--- | :--- | :--- | :--- |
+| **`v1.2.0`** | `v1.1.1+` (tested on `v1.1.1+670`, `config_version: 61`) | ACP v1 (JSON-RPC 2.0) | `12/12` suites (`77/77` passed) |
+| `v1.0.6` | `v1.1.0+` | ACP v1 (JSON-RPC 2.0) | `11/11` suites (`65/65` passed) |
 
 ---
 
@@ -55,9 +63,9 @@ This project is built in adherence to modern open-source software engineering st
 3. **VS Code** 1.85.0 or later.
 
 ### Installation (VSIX)
-Download `hermes-vscode-1.0.4.vsix` and install it:
+Download `hermes-vscode-1.2.0.vsix` and install it:
 ```bash
-code --install-extension hermes-vscode-1.0.4.vsix --force
+code --install-extension hermes-vscode-1.2.0.vsix --force
 ```
 *(Or in VS Code: Extensions view `Ctrl+Shift+X` → `...` menu → **Install from VSIX...**)*
 

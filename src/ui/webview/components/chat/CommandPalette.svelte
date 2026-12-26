@@ -1,7 +1,7 @@
 <script>
     import { createEventDispatcher } from 'svelte';
     import { startNewSession, clearMessages, requestContextCompression } from '../../state/chatStore';
-    import { activeTab, postToHost, autoApproveSetting, showToast } from '../../state/uiStore';
+    import { activeTab, postToHost, autoApproveSetting, goalModeStore, showToast } from '../../state/uiStore';
     import { tStore as t } from '../../i18n';
 
     export let isOpen = false;
@@ -31,6 +31,12 @@
         } else if (cmd === '/connectors') {
             $activeTab = 'connectors';
             postToHost({ type: 'switchTab', tab: 'connectors' });
+        } else if (cmd === '/mcp') {
+            $activeTab = 'mcp';
+            postToHost({ type: 'switchTab', tab: 'mcp' });
+        } else if (cmd === '/goal') {
+            goalModeStore.update((v) => !v);
+            showToast($goalModeStore ? $t('goal.enabledToast') : $t('goal.disabledToast'));
         } else if (cmd === '/approve') {
             const next = !$autoApproveSetting;
             $autoApproveSetting = next;
@@ -83,6 +89,16 @@
             <button type="button" class="popup-item" on:click={() => selectCommand('/connectors')}>
                 <span class="cmd-name">/connectors</span>
                 <span class="cmd-desc">{$t('cmd.connectors.desc')}</span>
+                <span class="cmd-key">↵</span>
+            </button>
+            <button type="button" class="popup-item" on:click={() => selectCommand('/mcp')}>
+                <span class="cmd-name">/mcp</span>
+                <span class="cmd-desc">{$t('cmd.mcp.desc')}</span>
+                <span class="cmd-key">↵</span>
+            </button>
+            <button type="button" class="popup-item" on:click={() => selectCommand('/goal')}>
+                <span class="cmd-name">/goal</span>
+                <span class="cmd-desc">{$t('cmd.goal.desc')}</span>
                 <span class="cmd-key">↵</span>
             </button>
             <button type="button" class="popup-item" on:click={() => selectCommand('/approve')}>

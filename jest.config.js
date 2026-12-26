@@ -18,13 +18,7 @@ module.exports = {
   },
   transform: {
     '^.+\\.ts$': ['ts-jest', {
-      tsconfig: 'tsconfig.json',
-      isolatedModules: true
+      tsconfig: 'tsconfig.json'
     }]
-  },
-  globals: {
-    'ts-jest': {
-      isolatedModules: true
-    }
   }
 };

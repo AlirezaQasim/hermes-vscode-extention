@@ -18,13 +18,15 @@
         requestContextCompression 
     } from '../../state/chatStore';
     import { modelConfigStore, selectedReasoningEffort } from '../../state/modelStore';
-    import { activeTab, isConnected, postToHost, showToast, voiceTranscriptStore, appVersion, openModal } from '../../state/uiStore';
+    import { activeTab, isConnected, postToHost, showToast, voiceTranscriptStore, goalModeStore, isSketchOpenStore, openModal } from '../../state/uiStore';
+    import { attachFloatingPositioner } from '../../utils/floatingPosition';
     import { tStore as t } from '../../i18n';
     import CommandPalette from './CommandPalette.svelte';
 
     let inputText = '';
     let textareaElement;
     let isPaletteOpen = false;
+    let isMentionOpen = false;
     let isFocused = false;
     let isCwdDropdownOpen = false;
     let isTelemetryHudOpen = false;
@@ -34,10 +36,30 @@
     let isRecording = false;
     let recordingSeconds = 0;
     let recordingInterval = null;
-    let mediaRecorder = null;
-    let audioChunks = [];
     let streamingSeconds = 0;
     let streamingInterval = null;
+
+    let plusBtnEl;
+    let actionDockEl;
+    let cwdBtnEl;
+    let cwdMenuEl;
+    let telemetryBtnEl;
+    let telemetryMenuEl;
+    let dockCleanup = null;
+    let cwdCleanup = null;
+    let telemetryCleanup = null;
+
+    function syncPositioner(isOpen, el, anchor, prevCleanup, opts) {
+        if (prevCleanup) prevCleanup();
+        if (isOpen && el && anchor) {
+            return attachFloatingPositioner(el, anchor, opts);
+        }
+        return null;
+    }
+
+    $: dockCleanup = syncPositioner(isActionDockOpen, actionDockEl, plusBtnEl, dockCleanup, { preferTop: true, align: 'start', padding: 8, gap: 8 });
+    $: cwdCleanup = syncPositioner(isCwdDropdownOpen, cwdMenuEl, cwdBtnEl, cwdCleanup, { preferTop: true, align: 'start', padding: 8, gap: 8 });
+    $: telemetryCleanup = syncPositioner(isTelemetryHudOpen, telemetryMenuEl, telemetryBtnEl, telemetryCleanup, { preferTop: true, align: 'start', padding: 8, gap: 8 });
 
     $: currentModelName = $modelConfigStore?.current?.model || 'nemotron-3-ultra';
     $: cleanModel = currentModelName.split('/').pop()?.replace(/:free$/i, '') || currentModelName;
@@ -65,9 +87,11 @@
     $: cacheHitPct = (cachedCount + promptCount) > 0 ? Math.round((cachedCount / (cachedCount + promptCount)) * 100) : 0;
     $: quotaWindows = Array.isArray($tokenUsage?.quotaWindows) ? $tokenUsage.quotaWindows : [];
 
-    $: displayCwd = $currentCwdStore
-        ? ($currentCwdStore.replace(/\\/g, '/').split('/').filter(Boolean).pop() || 'root')
-        : 'workspace';
+    $: displayCwd = (() => {
+        const raw = ($currentCwdStore || '').trim();
+        if (!raw || raw === '${workspaceFolder}') return 'Workspace';
+        return raw.replace(/\\/g, '/').split('/').filter(Boolean).pop() || 'Workspace';
+    })();
 
     $: if ($isStreaming) {
         if (!streamingInterval) {
@@ -110,22 +134,58 @@
             if (!e.target.closest('.capsule-dock-wrap')) {
                 isActionDockOpen = false;
             }
+            if (!e.target.closest('#mention-popup') && !e.target.closest('#prompt-input')) {
+                isMentionOpen = false;
+            }
         };
         window.addEventListener('click', closeMenus);
         return () => window.removeEventListener('click', closeMenus);
     });
 
     onDestroy(() => {
-        if (streamingInterval) {
-            clearInterval(streamingInterval);
-        }
-        if (recordingInterval) {
-            clearInterval(recordingInterval);
-        }
-        if (dockCloseTimer) {
-            clearTimeout(dockCloseTimer);
-        }
+        if (streamingInterval) clearInterval(streamingInterval);
+        if (recordingInterval) clearInterval(recordingInterval);
+        if (dockCloseTimer) clearTimeout(dockCloseTimer);
+        if (dockCleanup) dockCleanup();
+        if (cwdCleanup) cwdCleanup();
+        if (telemetryCleanup) telemetryCleanup();
     });
+
+    function triggerContextCollect(kind) {
+        isActionDockOpen = false;
+        isMentionOpen = false;
+        postToHost({ type: 'collectContext', kind });
+        showToast($t('ctx.collecting', { kind: `@${kind}` }));
+    }
+
+    function toggleGoalMode() {
+        isActionDockOpen = false;
+        goalModeStore.update((v) => !v);
+        showToast($goalModeStore ? $t('goal.enabledToast') : $t('goal.disabledToast'));
+    }
+
+    function openSketchModal() {
+        isActionDockOpen = false;
+        isSketchOpenStore.set(true);
+    }
+
+    function handleDockKeydown(e) {
+        if (!isActionDockOpen) return;
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            isActionDockOpen = false;
+            plusBtnEl?.focus();
+            return;
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const items = Array.from(actionDockEl?.querySelectorAll('[role="menuitem"]') || []);
+            if (!items.length) return;
+            const cur = items.indexOf(document.activeElement);
+            const next = e.key === 'ArrowDown' ? (cur + 1) % items.length : (cur - 1 + items.length) % items.length;
+            items[next]?.focus();
+        }
+    }
 
     function openActionDock() {
         if (dockCloseTimer) {
@@ -168,8 +228,11 @@
     function handleInput() {
         if (inputText.startsWith('/')) {
             isPaletteOpen = true;
+            isMentionOpen = false;
         } else {
             isPaletteOpen = false;
+            const trailingAt = /(?:^|\s)@$/.test(inputText);
+            isMentionOpen = trailingAt;
         }
 
         if (textareaElement) {
@@ -188,7 +251,10 @@
             }
         } else if (e.key === 'Escape') {
             isPaletteOpen = false;
+            isMentionOpen = false;
             isCwdDropdownOpen = false;
+            isTelemetryHudOpen = false;
+            isActionDockOpen = false;
         }
     }
 
@@ -303,12 +369,19 @@
     function submitPrompt() {
         if ((!inputText.trim() && $attachmentsStore.length === 0) || $isStreaming) return;
         const text = inputText.trim();
+        // Warn gently (non-blocking) if active model isn't found in the loaded provider catalog
+        const activeProv = ($modelConfigStore?.providers || []).find((p) => p.id === $modelConfigStore?.current?.provider);
+        const curModel = $modelConfigStore?.current?.model || '';
+        if (activeProv && Array.isArray(activeProv.models) && activeProv.models.length > 0 && curModel && !activeProv.models.some((m) => m.id === curModel)) {
+            showToast(`⚠️ ${$t('chat.staleModelWarning', { model: cleanModel })}`);
+        }
         inputText = '';
         if (textareaElement) {
             textareaElement.style.height = 'auto';
         }
         isPaletteOpen = false;
-        sendUserPrompt(text, $attachmentsStore);
+        isMentionOpen = false;
+        sendUserPrompt(text, $attachmentsStore, $goalModeStore);
     }
 
     function handleActionClick() {
@@ -389,12 +462,44 @@
     }
 </script>
 
-<div id="command-capsule-wrapper" class="command-capsule-wrapper">
+<div id="command-capsule-wrapper" class="command-capsule-wrapper floating-composer-dock">
     <CommandPalette isOpen={isPaletteOpen} on:close={() => isPaletteOpen = false} />
+
+    {#if isMentionOpen}
+        <div id="mention-popup" class="command-palette-popup mention-popup" role="menu" tabindex="-1">
+            <div class="popup-header">
+                <span class="popup-title">{$t('ctx.title')}</span>
+                <button type="button" class="popup-close-hint" on:click={() => (isMentionOpen = false)}>{$t('palette.close')}</button>
+            </div>
+            <div class="popup-items">
+                <button type="button" role="menuitem" class="popup-item" on:click={() => triggerContextCollect('file')}>
+                    <span class="cmd-name">@file</span>
+                    <span class="cmd-desc">{$t('ctx.fileDesc')}</span>
+                    <span class="cmd-key">↵</span>
+                </button>
+                <button type="button" role="menuitem" class="popup-item" on:click={() => triggerContextCollect('selection')}>
+                    <span class="cmd-name">@selection</span>
+                    <span class="cmd-desc">{$t('ctx.selectionDesc')}</span>
+                    <span class="cmd-key">↵</span>
+                </button>
+                <button type="button" role="menuitem" class="popup-item" on:click={() => triggerContextCollect('problems')}>
+                    <span class="cmd-name">@problems</span>
+                    <span class="cmd-desc">{$t('ctx.problemsDesc')}</span>
+                    <span class="cmd-key">↵</span>
+                </button>
+                <button type="button" role="menuitem" class="popup-item" on:click={() => triggerContextCollect('git')}>
+                    <span class="cmd-name">@git</span>
+                    <span class="cmd-desc">{$t('ctx.gitDesc')}</span>
+                    <span class="cmd-key">↵</span>
+                </button>
+            </div>
+        </div>
+    {/if}
 
     {#if isTelemetryHudOpen}
         <div
             id="telemetry-hud-window"
+            bind:this={telemetryMenuEl}
             class="telemetry-hud-window"
             role="dialog"
             aria-label={$t('hud.title')}
@@ -596,7 +701,8 @@
                 <!-- Always-Visible Context Window, Tokens & Requests HUD Pill -->
                 <button 
                     type="button" 
-                    class="capsule-model-pill capsule-context-pill {contextHealth}" 
+                    bind:this={telemetryBtnEl}
+                    class="capsule-model-pill chrome-pill capsule-context-pill {contextHealth}" 
                     id="capsule-context-pill" 
                     title={$t('composer.contextTitle', { used: formatTokens(contextTotal), remaining: formatTokens(contextRemaining), max: formatTokens(contextMax), pct: contextPercent })}
                     on:click|stopPropagation={toggleTelemetryHud}
@@ -624,7 +730,8 @@
                 <div style="position: relative; display: inline-flex; flex-shrink: 0;">
                     <button 
                         type="button" 
-                        class="capsule-cwd-pill" 
+                        bind:this={cwdBtnEl}
+                        class="capsule-cwd-pill chrome-pill" 
                         id="capsule-cwd-pill" 
                         title={$t('composer.cwdTitle')}
                         on:click|stopPropagation={toggleCwdMenu}
@@ -635,7 +742,7 @@
                     </button>
 
                     {#if isCwdDropdownOpen}
-                        <div class="cwd-dropdown-menu" role="menu" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+                        <div bind:this={cwdMenuEl} class="cwd-dropdown-menu" role="menu" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
                             {#if $projectFoldersStore.length === 0}
                                 <div style="padding: 8px 10px; font-size: 11px; color: var(--hermes-text-muted);">
                                     {$t('composer.loadingFolders')}
@@ -659,7 +766,7 @@
                     {/if}
                 </div>
 
-                <!-- Purple Neon Hover Action Dock (+) — declutters prompt bar -->
+                <!-- Purple Neon Hover Action Dock (+) — clamped via floatingPosition.ts -->
                 <div
                     class="capsule-dock-wrap"
                     role="group"
@@ -669,12 +776,14 @@
                 >
                     <button
                         type="button"
+                        bind:this={plusBtnEl}
                         class="capsule-tool-btn capsule-plus-neon {isActionDockOpen ? 'open' : ''}"
                         id="btn-capsule-attach"
                         aria-expanded={isActionDockOpen}
                         aria-controls="capsule-action-dock"
                         title={$t('dock.openMenu')}
                         on:click|stopPropagation={toggleActionDock}
+                        on:keydown={handleDockKeydown}
                     >
                         <span class="plus-glyph">＋</span>
                     </button>
@@ -682,40 +791,72 @@
                     {#if isActionDockOpen}
                         <div
                             id="capsule-action-dock"
+                            bind:this={actionDockEl}
                             class="capsule-action-dock"
                             role="menu"
                             tabindex="-1"
                             aria-label={$t('dock.title')}
                             on:mouseenter={openActionDock}
                             on:mouseleave={scheduleCloseActionDock}
+                            on:keydown={handleDockKeydown}
                         >
                             <div class="dock-header">{$t('dock.title')}</div>
-                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 0ms;" on:click={() => { isActionDockOpen = false; pickAttachment(); }}>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 0ms;" on:click={toggleGoalMode}>
+                                <span class="dock-icon">🚀</span>
+                                <span class="dock-label">{$t('dock.goal')}</span>
+                                <span class="dock-tag {$goalModeStore ? 'on' : ''}">{$goalModeStore ? 'ON' : 'OFF'}</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 24ms;" on:click={openSketchModal}>
+                                <span class="dock-icon">🎨</span>
+                                <span class="dock-label">{$t('dock.sketch')}</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 48ms;" on:click={() => triggerContextCollect('file')}>
+                                <span class="dock-icon">📄</span>
+                                <span class="dock-label">@file</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 72ms;" on:click={() => triggerContextCollect('selection')}>
+                                <span class="dock-icon">💻</span>
+                                <span class="dock-label">@selection</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 96ms;" on:click={() => triggerContextCollect('problems')}>
+                                <span class="dock-icon">🩺</span>
+                                <span class="dock-label">@problems</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 120ms;" on:click={() => triggerContextCollect('git')}>
+                                <span class="dock-icon">🌿</span>
+                                <span class="dock-label">@git diff</span>
+                            </button>
+                            <div class="dock-divider"></div>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 144ms;" on:click={() => { isActionDockOpen = false; pickAttachment(); }}>
                                 <span class="dock-icon">📎</span>
                                 <span class="dock-label">{$t('dock.attach')}</span>
                             </button>
-                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 30ms;" on:click={() => { isActionDockOpen = false; toggleVoiceRecording(); }}>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 168ms;" on:click={() => { isActionDockOpen = false; toggleVoiceRecording(); }}>
                                 <span class="dock-icon">🎙️</span>
                                 <span class="dock-label">{$t('dock.voice')}</span>
                             </button>
-                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 60ms;" on:click={() => goTab('skills')}>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 192ms;" on:click={() => goTab('skills')}>
                                 <span class="dock-icon">⚡</span>
                                 <span class="dock-label">{$t('dock.skills')}</span>
                             </button>
-                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 90ms;" on:click={() => goTab('plugins')}>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 216ms;" on:click={() => goTab('plugins')}>
                                 <span class="dock-icon">🧩</span>
                                 <span class="dock-label">{$t('dock.plugins')}</span>
                             </button>
-                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 120ms;" on:click={() => goTab('connectors')}>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 240ms;" on:click={() => goTab('connectors')}>
                                 <span class="dock-icon">🔌</span>
                                 <span class="dock-label">{$t('dock.connectors')}</span>
                             </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 264ms;" on:click={() => goTab('mcp')}>
+                                <span class="dock-icon">🛰️</span>
+                                <span class="dock-label">{$t('dock.mcp')}</span>
+                            </button>
                             <div class="dock-divider"></div>
-                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 150ms;" on:click={() => { isActionDockOpen = false; handleNewChat(); }}>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 288ms;" on:click={() => { isActionDockOpen = false; handleNewChat(); }}>
                                 <span class="dock-icon">💬</span>
                                 <span class="dock-label">{$t('dock.newChat')}</span>
                             </button>
-                            <button type="button" role="menuitem" class="dock-item dock-item-danger" style="--stagger: 180ms;" on:click={() => { isActionDockOpen = false; handleClearChat(); }}>
+                            <button type="button" role="menuitem" class="dock-item dock-item-danger" style="--stagger: 312ms;" on:click={() => { isActionDockOpen = false; handleClearChat(); }}>
                                 <span class="dock-icon">🧹</span>
                                 <span class="dock-label">{$t('dock.clearChat')}</span>
                             </button>
@@ -737,10 +878,9 @@
                 {#if $isStreaming}
                     <span class="capsule-timer" id="capsule-timer">{formatTimer(streamingSeconds)}</span>
                 {/if}
-                <span class="capsule-enter-hint">{$t('composer.enterHint')}</span>
                 <button
                     type="button"
-                    class="capsule-action-btn {$isStreaming ? 'streaming' : ''}"
+                    class="capsule-action-btn accent-gold-btn {$isStreaming ? 'streaming' : ''}"
                     id="btn-capsule-action"
                     title={$isStreaming ? $t('composer.stop') : $t('composer.send')}
                     on:click={handleActionClick}
@@ -752,20 +892,4 @@
             </div>
         </div>
     </div>
-
-    <!-- Global Bottom Status Bar -->
-    <footer class="capsule-footer-bar">
-        <span class="footer-left" id="footer-left-status" dir="ltr">
-            {#if $isStreaming}
-                {$t('status.thinking')} · {streamingSeconds}s
-            {:else}
-                HERMES / v{$appVersion}
-            {/if}
-        </span>
-        <span class="footer-center">{$t('footer.tagline')}</span>
-        <span class="footer-right" id="footer-right-status">
-            <span class="footer-dot {$isConnected ? 'connected' : 'disconnected'}"></span>
-            <span id="footer-right-text">{$isConnected ? $t('composer.connectedFooter') : $t('composer.disconnectedFooter')}</span>
-        </span>
-    </footer>
 </div>

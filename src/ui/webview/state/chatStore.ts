@@ -11,13 +11,13 @@ export const attachmentsStore = writable<AttachmentItem[]>([]);
 export const projectFoldersStore = writable<ProjectFolderItem[]>([]);
 export const currentCwdStore = writable<string>('');
 
-export function sendUserPrompt(text: string, attachments?: AttachmentItem[]): void {
+export function sendUserPrompt(text: string, attachments?: AttachmentItem[], goalMode = false): void {
     if ((!text || !text.trim()) && (!attachments || attachments.length === 0)) return;
     isStreaming.set(true);
     if (attachments && attachments.length > 0) {
-        postToHost({ type: 'sendPrompt', text: text.trim(), attachments });
+        postToHost({ type: 'sendPrompt', text: text.trim(), attachments, goalMode });
     } else {
-        postToHost({ type: 'sendPrompt', text: text.trim() });
+        postToHost({ type: 'sendPrompt', text: text.trim(), goalMode });
     }
     attachmentsStore.set([]);
 }

@@ -1,4 +1,28 @@
-export type TabId = 'chat' | 'sessions' | 'skills' | 'plugins' | 'connectors' | 'models' | 'settings';
+export type TabId = 'chat' | 'sessions' | 'skills' | 'plugins' | 'connectors' | 'mcp' | 'models' | 'settings';
+
+export interface PlanTaskItem {
+    id: string;
+    label: string;
+    status: 'pending' | 'running' | 'done' | 'error';
+}
+
+export interface McpServerInfo {
+    name: string;
+    transport: 'stdio' | 'http' | 'sse' | 'unknown';
+    command?: string | undefined;
+    args?: string[] | undefined;
+    url?: string | undefined;
+    enabled: boolean;
+}
+
+export interface PermissionCardData {
+    requestId: string;
+    title: string;
+    targetPath?: string | undefined;
+    command?: string | undefined;
+    diffText?: string | undefined;
+    decision?: 'pending' | 'approved' | 'session' | 'denied' | undefined;
+}
 
 export interface AttachmentItem {
     id: string;
@@ -44,6 +68,7 @@ export interface ChatMessage {
     displayKind?: string;
     errorMessage?: string;
     errorCode?: string;
+    permission?: PermissionCardData;
 }
 
 export interface HermesSession {
@@ -250,12 +275,14 @@ export interface HostUpdateMessage {
     skills?: SkillInfo[];
     plugins?: PluginInfo[];
     connectors?: ConnectorInfo[];
+    mcpServers?: McpServerInfo[];
+    planTasks?: PlanTaskItem[];
     systemStatus?: SystemStatusInfo | null;
     config?: ExtensionConfig;
 }
 
 export type WebviewToHostMessage =
-    | { type: 'sendPrompt'; text: string; attachments?: AttachmentItem[] | undefined }
+    | { type: 'sendPrompt'; text: string; attachments?: AttachmentItem[] | undefined; goalMode?: boolean }
     | { type: 'cancelTurn' }
     | { type: 'newSession' }
     | { type: 'clearChat'; sessionId?: string | undefined }
@@ -294,4 +321,10 @@ export type WebviewToHostMessage =
     | { type: 'pickAttachment' }
     | { type: 'getProjectFolders' }
     | { type: 'setCwd'; cwd: string }
-    | { type: 'updateSetting'; key: string; value: any };
+    | { type: 'updateSetting'; key: string; value: any }
+    | { type: 'collectContext'; kind: 'file' | 'selection' | 'problems' | 'git' }
+    | { type: 'refreshMcpServers' }
+    | { type: 'toggleMcpServer'; name: string; enabled: boolean }
+    | { type: 'openConfigFile' }
+    | { type: 'permissionDecision'; requestId: string; decision: 'allow_once' | 'allow_session' | 'deny' }
+    | { type: 'quickSwapModel'; provider: string; model: string };

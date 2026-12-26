@@ -3,7 +3,9 @@ import type {
     CatalogSyncState,
     ConnectorInfo,
     MarketplaceSkillItem,
+    McpServerInfo,
     NotificationItem,
+    PlanTaskItem,
     PluginInfo,
     SystemStatusInfo,
     TabId,
@@ -38,7 +40,13 @@ export const isConnected = writable<boolean>(false);
 export const autoApproveSetting = writable<boolean>(false);
 export const autoSyncOnStartupSetting = writable<boolean>(true);
 export const cwdSetting = writable<string>('');
-export const appVersion = writable<string>('1.0.6');
+export const appVersion = writable<string>('1.2.0');
+export const goalModeStore = writable<boolean>(false);
+export const isSketchOpenStore = writable<boolean>(false);
+export const mcpServersStore = writable<McpServerInfo[]>([]);
+export const planTasksStore = writable<PlanTaskItem[]>([]);
+export const tasksDrawerOpenStore = writable<boolean>(false);
+export const tasksPinnedStore = writable<boolean>(false);
 
 export interface AgentActivity {
     state: 'idle' | 'thinking' | 'streaming' | 'tool' | 'writing_skill' | 'syncing';

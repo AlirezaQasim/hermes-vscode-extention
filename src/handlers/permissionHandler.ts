@@ -28,9 +28,24 @@ export class PermissionHandler {
     private logger: Logger;
     private autoApprove = false;
     private pendingRequests = new Map<string, PermissionRequest>();
+    private sessionAllowedKeys = new Set<string>();
+    private inlineApprovalHandler: ((request: PermissionRequest, key: string) => Promise<string | null>) | null = null;
 
     constructor(logger: Logger) {
         this.logger = logger;
+    }
+
+    public setInlineApprovalHandler(handler: ((request: PermissionRequest, key: string) => Promise<string | null>) | null): void {
+        this.inlineApprovalHandler = handler;
+    }
+
+    public clearSessionAllowlist(): void {
+        this.sessionAllowedKeys.clear();
+    }
+
+    private getScopeKey(request: PermissionRequest): string {
+        const tc = request.toolCall || {};
+        return String(tc.kind || tc.name || tc.title || 'tool').toLowerCase().trim();
     }
 
     setAutoApprove(enabled: boolean): void {
@@ -42,28 +57,52 @@ export class PermissionHandler {
         return this.autoApprove || vscode.workspace.getConfiguration('hermes').get<boolean>('autoApprovePermissions', false);
     }
 
+    private pickAllowOptionId(request: PermissionRequest): string {
+        if (request.options && request.options.length > 0) {
+            const first = request.options[0];
+            if (typeof first === 'string') {
+                return (request.options as string[]).find((o) => o.toLowerCase().includes('allow')) || first;
+            }
+            const allowOpt =
+                (request.options as ACPPermissionOption[]).find(
+                    (o) =>
+                        (o.kind && o.kind.startsWith('allow')) ||
+                        (o.optionId && o.optionId.startsWith('allow'))
+                ) || request.options[0];
+            return (allowOpt as ACPPermissionOption).optionId || 'allow_once';
+        }
+        return 'allow_once';
+    }
+
     async handleRequest(request: PermissionRequest): Promise<string> {
         const reqKey = String(request.requestId || request.id || `perm-${Date.now()}`);
         this.pendingRequests.set(reqKey, request);
 
-        if (this.isAutoApprove()) {
+        const scopeKey = this.getScopeKey(request);
+        if (this.isAutoApprove() || this.sessionAllowedKeys.has(scopeKey)) {
             this.logger.info('Auto-approving permission request', reqKey);
             this.pendingRequests.delete(reqKey);
+            return this.pickAllowOptionId(request);
+        }
 
-            if (request.options && request.options.length > 0) {
-                const first = request.options[0];
-                if (typeof first === 'string') {
-                    const allowStr = (request.options as string[]).find(o => o.toLowerCase().includes('allow')) || first;
-                    return allowStr;
-                } else {
-                    const allowOpt = (request.options as ACPPermissionOption[]).find(o =>
-                        (o.kind && o.kind.startsWith('allow')) ||
-                        (o.optionId && o.optionId.startsWith('allow'))
-                    ) || request.options[0];
-                    return (allowOpt as ACPPermissionOption).optionId || 'allow_once';
+        // Prefer interactive full-width inline Diff/Approval card inside Chat Timeline when available
+        if (this.inlineApprovalHandler) {
+            try {
+                const inlineDecision = await this.inlineApprovalHandler(request, reqKey);
+                if (inlineDecision !== null) {
+                    this.pendingRequests.delete(reqKey);
+                    if (inlineDecision === 'allow_session') {
+                        this.sessionAllowedKeys.add(scopeKey);
+                        return this.pickAllowOptionId(request);
+                    }
+                    if (inlineDecision === 'allow_once' || inlineDecision === 'approve') {
+                        return this.pickAllowOptionId(request);
+                    }
+                    return inlineDecision;
                 }
+            } catch (err) {
+                this.logger.warn('Inline permission handler failed, falling back to VS Code prompt:', err);
             }
-            return 'allow_once';
         }
 
         const toolCall = request.toolCall || ({} as any);
@@ -139,5 +178,6 @@ export class PermissionHandler {
 
     clear(): void {
         this.pendingRequests.clear();
+        this.sessionAllowedKeys.clear();
     }
 }

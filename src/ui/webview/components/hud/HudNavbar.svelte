@@ -7,18 +7,43 @@
         catalogSyncStore,
         pluginsListStore,
         connectorsListStore,
+        mcpServersStore,
+        goalModeStore,
         notificationsStore,
         isNotifTrayOpen,
         postToHost
     } from '../../state/uiStore';
     import { sessionsList } from '../../state/sessionStore';
     import { skillsList } from '../../state/skillStore';
+    import { attachFloatingPositioner } from '../../utils/floatingPosition';
     import { tStore as t } from '../../i18n';
 
     let thinkingSeconds = 0;
     let thinkingInterval = null;
     let isNavDrawerOpen = false;
     let hoverCloseTimer = null;
+    let navTriggerEl;
+    let navDrawerEl;
+    let navPositionCleanup = null;
+
+    function detachNavPositioner() {
+        if (navPositionCleanup) {
+            navPositionCleanup();
+            navPositionCleanup = null;
+        }
+    }
+
+    $: if (isNavDrawerOpen && navDrawerEl && navTriggerEl) {
+        detachNavPositioner();
+        navPositionCleanup = attachFloatingPositioner(navDrawerEl, navTriggerEl, {
+            preferTop: false,
+            align: 'end',
+            padding: 8,
+            gap: 8
+        });
+    } else if (!isNavDrawerOpen) {
+        detachNavPositioner();
+    }
 
     $: if ($agentActivity.state === 'thinking') {
         if (!thinkingInterval) {
@@ -36,7 +61,26 @@
     onDestroy(() => {
         if (thinkingInterval) clearInterval(thinkingInterval);
         if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
+        detachNavPositioner();
     });
+
+    function handleDrawerKeydown(e) {
+        if (!isNavDrawerOpen) return;
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            isNavDrawerOpen = false;
+            navTriggerEl?.focus();
+            return;
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const items = Array.from(navDrawerEl?.querySelectorAll('[role="menuitem"]') || []);
+            if (!items.length) return;
+            const cur = items.indexOf(document.activeElement);
+            const next = e.key === 'ArrowDown' ? (cur + 1) % items.length : (cur - 1 + items.length) % items.length;
+            items[next]?.focus();
+        }
+    }
 
     function openDrawer() {
         if (hoverCloseTimer) {
@@ -115,6 +159,7 @@
 
     $: installedPluginsCount = $pluginsListStore.filter((p) => p.installed).length;
     $: connectedConnectorsCount = $connectorsListStore.filter((c) => c.connected).length;
+    $: enabledMcpCount = $mcpServersStore.filter((m) => m.enabled).length;
     $: effectiveTab = $activeTab === 'settings' ? 'models' : $activeTab;
 
     $: navItems = [
@@ -123,13 +168,14 @@
         { id: 'skills', icon: '⚡', label: $t('tab.skills'), badge: $skillsList.length },
         { id: 'plugins', icon: '🧩', label: $t('tab.plugins'), badge: installedPluginsCount },
         { id: 'connectors', icon: '🔌', label: $t('tab.connectors'), badge: connectedConnectorsCount },
+        { id: 'mcp', icon: '🛰️', label: $t('tab.mcp'), badge: enabledMcpCount },
         { id: 'models', icon: '⚙️', label: $t('tab.models'), badge: null }
     ];
 
     $: currentNavItem = navItems.find((item) => item.id === effectiveTab) || navItems[0];
 </script>
 
-<header id="dashboard-navbar" class="hud-navbar hud-navbar-compact">
+<header id="dashboard-navbar" class="hud-navbar hud-navbar-compact glass-chrome">
     <button type="button" class="brand brand-btn" on:click={() => setTab('chat')} title="Hermes Home">
         <span class="brand-logo">⚚</span>
         <div class="brand-titles">
@@ -140,7 +186,7 @@
 
     <button
         type="button"
-        class="hud-status-pill {statusClass}"
+        class="hud-status-pill chrome-pill {statusClass}"
         id="hud-status-pill"
         title={statusTooltip}
         on:click={handleStatusClick}
@@ -158,10 +204,20 @@
     </button>
 
     <div class="hud-right-controls">
+        {#if $goalModeStore}
+            <button
+                type="button"
+                class="hud-goal-badge chrome-pill"
+                id="hud-goal-badge"
+                title={$t('goal.activeTooltip')}
+                on:click={() => goalModeStore.set(false)}
+            >🚀</button>
+        {/if}
+
         <!-- Lightweight Notification Tray Bell -->
         <button
             type="button"
-            class="hud-bell-btn {$notificationsStore.length > 0 ? 'has-items' : ''}"
+            class="hud-bell-btn chrome-pill {$notificationsStore.length > 0 ? 'has-items' : ''}"
             id="hud-notif-bell"
             title={$t('notif.title')}
             aria-label={$t('notif.title')}
@@ -183,11 +239,13 @@
         >
             <button
                 type="button"
-                class="hud-nav-trigger {isNavDrawerOpen ? 'open' : ''}"
+                bind:this={navTriggerEl}
+                class="hud-nav-trigger chrome-pill {isNavDrawerOpen ? 'open' : ''}"
                 id="hud-nav-trigger"
                 aria-expanded={isNavDrawerOpen}
                 aria-controls="hud-nav-drawer"
                 on:click|stopPropagation={toggleDrawer}
+                on:keydown={handleDrawerKeydown}
                 title={$t('hud.openNav')}
             >
                 <span class="nav-trigger-icon">{currentNavItem.icon}</span>
@@ -198,15 +256,17 @@
             {#if isNavDrawerOpen}
                 <div
                     id="hud-nav-drawer"
+                    bind:this={navDrawerEl}
                     class="hud-nav-drawer"
                     role="menu"
                     tabindex="-1"
                     on:mouseenter={openDrawer}
                     on:mouseleave={scheduleCloseDrawer}
+                    on:keydown={handleDrawerKeydown}
                 >
                     <div class="hud-drawer-header">
                         <span>{$t('hud.menuTitle')}</span>
-                        <span class="drawer-version-tag" dir="ltr">v1.0.6</span>
+                        <span class="drawer-version-tag" dir="ltr">v1.2.0</span>
                     </div>
                     <div class="hud-drawer-grid">
                         {#each navItems as item, idx (item.id)}

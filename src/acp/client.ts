@@ -196,7 +196,7 @@ export class HermesACPClient extends EventEmitter {
                             clientInfo: {
                                 name: 'vscode-hermes',
                                 title: 'VS Code Hermes Extension',
-                                version: '1.0.6'
+                                version: '1.2.0'
                             }
                         }, 20000);
 
