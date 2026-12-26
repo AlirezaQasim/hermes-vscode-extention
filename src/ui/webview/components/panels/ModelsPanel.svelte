@@ -61,6 +61,18 @@
         return true;
     });
 
+    // Auto-snap selected provider if stale/missing (eliminates "(0 models)" empty dropdown)
+    $: if (providers.length > 0 && !providers.some((p) => p.id === $selectedProviderId)) {
+        const preferred = providers.find((p) => p.id === current.provider && (p.models?.length || 0) > 0)
+            || providers.find((p) => (p.models?.length || 0) > 0)
+            || providers[0];
+        if (preferred) {
+            $selectedProviderId = preferred.id;
+            $selectedModelId = preferred.models?.[0]?.id || '';
+            $baseUrlInput = preferred.baseUrl || current.baseUrl || '';
+        }
+    }
+
     // Auto-select first available model if current selection is not in the filtered list
     $: if (availableModels.length > 0 && !availableModels.some((m) => m.id === $selectedModelId)) {
         $selectedModelId = availableModels[0].id;
@@ -245,7 +257,7 @@
                                 on:click={() => selectProviderById(prov.id)}
                             >
                                 <div class="provider-row-main">
-                                    <span class="provider-row-title"><bdi dir="ltr">#{prov.rank || '•'}</bdi> <bdi>{prov.name}</bdi></span>
+                                    <span class="provider-row-title" dir="ltr"><bdi>#{prov.rank || '•'}</bdi> <bdi>{prov.name}</bdi></span>
                                     <span class="provider-row-meta">
                                         <span dir="ltr">{prov.id}</span>
                                         <span>· {$t('models.modelsCount', { count: prov.models?.length || 0 })}</span>
@@ -273,7 +285,7 @@
                                 on:click={() => selectProviderById(prov.id)}
                             >
                                 <div class="provider-row-main">
-                                    <span class="provider-row-title"><bdi dir="ltr">#{prov.rank || '•'}</bdi> <bdi>{prov.name}</bdi></span>
+                                    <span class="provider-row-title" dir="ltr"><bdi>#{prov.rank || '•'}</bdi> <bdi>{prov.name}</bdi></span>
                                     <span class="provider-row-meta">
                                         <span dir="ltr">{prov.id}</span>
                                         <span>· {$t('models.modelsCount', { count: prov.models?.length || 0 })}</span>

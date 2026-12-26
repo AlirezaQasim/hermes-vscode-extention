@@ -1,4 +1,4 @@
-export type TabId = 'chat' | 'sessions' | 'skills' | 'plugins' | 'models' | 'settings';
+export type TabId = 'chat' | 'sessions' | 'skills' | 'plugins' | 'connectors' | 'models' | 'settings';
 
 export interface AttachmentItem {
     id: string;
@@ -72,17 +72,57 @@ export interface SkillInfo {
 
 export interface PluginInfo {
     name: string;
-    description?: string;
-    version?: string;
-    tier?: string;
-    repo?: string;
-    source?: string;
+    description?: string | undefined;
+    version?: string | undefined;
+    tier?: string | undefined;
+    category?: string | undefined;
+    repo?: string | undefined;
+    docsUrl?: string | undefined;
+    source?: string | undefined;
+    installs?: number | undefined;
+    weeklyInstalls?: number | undefined;
+    updatedAt?: string | undefined;
     installed: boolean;
-    enabled?: boolean;
-    updateAvailable?: boolean;
-    revision?: string;
-    latestRevision?: string;
-    path?: string;
+    enabled?: boolean | undefined;
+    updateAvailable?: boolean | undefined;
+    revision?: string | undefined;
+    latestRevision?: string | undefined;
+    path?: string | undefined;
+}
+
+export interface MarketplaceSkillItem {
+    name: string;
+    identifier: string;
+    description: string;
+    source?: string | undefined;
+    trustLevel?: string | undefined;
+    category?: string | undefined;
+    installs?: number | undefined;
+    weeklyInstalls?: number | undefined;
+    updatedAt?: string | undefined;
+    repoUrl?: string | undefined;
+    detailUrl?: string | undefined;
+}
+
+export interface ConnectorAccountInfo {
+    app: string;
+    name: string;
+    status: string;
+    retired?: boolean | undefined;
+}
+
+export interface ConnectorInfo {
+    name: string;
+    connected: boolean;
+    enabledForAgent: boolean;
+    accounts: ConnectorAccountInfo[];
+}
+
+export interface NotificationItem {
+    id: string;
+    message: string;
+    level: 'info' | 'success' | 'warning' | 'error';
+    timestamp: number;
 }
 
 export interface SystemStatusInfo {
@@ -209,6 +249,7 @@ export interface HostUpdateMessage {
     sessions?: HermesSession[];
     skills?: SkillInfo[];
     plugins?: PluginInfo[];
+    connectors?: ConnectorInfo[];
     systemStatus?: SystemStatusInfo | null;
     config?: ExtensionConfig;
 }
@@ -224,6 +265,13 @@ export type WebviewToHostMessage =
     | { type: 'refreshSessions' }
     | { type: 'refreshSkills' }
     | { type: 'refreshPlugins'; includeCatalog?: boolean }
+    | { type: 'refreshSkillsMarketplace'; forceRefresh?: boolean }
+    | { type: 'installMarketplaceSkill'; identifier: string }
+    | { type: 'refreshConnectors' }
+    | { type: 'connectorAction'; action: 'connect' | 'disconnect' | 'enable' | 'disable'; app: string; alias?: string }
+    | { type: 'cancelConnectorConnect' }
+    | { type: 'openExternalUrl'; url: string }
+    | { type: 'runAuthUpgradeTerminal' }
     | { type: 'refreshSystemStatus' }
     | { type: 'createSkill'; name: string; category: string; description: string; body: string }
     | { type: 'readSkill'; skillPath: string }

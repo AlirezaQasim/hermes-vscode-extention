@@ -1,6 +1,7 @@
 <script>
-    import { pluginsListStore, openModal, postToHost, showToast } from '../../state/uiStore';
+    import { pluginsListStore, pluginsCatalogMetaStore, openModal, postToHost, showToast } from '../../state/uiStore';
     import { tStore as t } from '../../i18n';
+    import MarketplaceCapsule from '../hud/MarketplaceCapsule.svelte';
 
     let pluginFilter = 'installed';
     let pluginSearch = '';
@@ -26,6 +27,19 @@
         postToHost({ type: 'refreshPlugins', includeCatalog: true });
         showToast($t('plugins.refreshed'));
         setTimeout(() => { isRefreshing = false; }, 900);
+    }
+
+    function handleMarketplaceOpen() {
+        if ($pluginsListStore.length <= 10 && !isRefreshing) {
+            postToHost({ type: 'refreshPlugins', includeCatalog: true });
+        }
+    }
+
+    function handleMarketplaceAction(e) {
+        const item = e.detail?.item;
+        if (!item) return;
+        if (!item.installed) runAction('install', item);
+        else if (item.updateAvailable) runAction('update', item);
     }
 
     function runAction(action, plugin) {
@@ -61,6 +75,17 @@
             </div>
         </div>
         <p class="panel-desc">{$t('plugins.desc')}</p>
+
+        <MarketplaceCapsule
+            mode="plugins"
+            items={$pluginsListStore}
+            loading={isRefreshing}
+            fromCache={$pluginsCatalogMetaStore.fromCache}
+            error={$pluginsCatalogMetaStore.error}
+            on:open={handleMarketplaceOpen}
+            on:refresh={handleRefreshCatalog}
+            on:action={handleMarketplaceAction}
+        />
 
         <div class="filter-pills-row">
             <button
@@ -115,6 +140,12 @@
                             {/if}
                             {#if plugin.version}
                                 <span class="chip-tag chip-count" dir="ltr">{plugin.version}</span>
+                            {/if}
+                            {#if plugin.category}
+                                <span class="chip-tag chip-count">{plugin.category}</span>
+                            {/if}
+                            {#if typeof plugin.installs === 'number'}
+                                <span class="chip-tag chip-count" dir="ltr">{plugin.installs.toLocaleString()}</span>
                             {/if}
                         </div>
                     </div>

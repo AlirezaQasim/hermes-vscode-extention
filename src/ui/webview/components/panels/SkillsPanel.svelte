@@ -1,7 +1,8 @@
 <script>
     import { skillsList, skillSearch, skillEditorContentStore, useSkill, refreshSkills, readSkillForEdit, createCustomSkill, updateCustomSkill, deleteCustomSkill } from '../../state/skillStore';
-    import { postToHost, showToast, openModal } from '../../state/uiStore';
+    import { postToHost, showToast, openModal, skillsMarketplaceStore, skillsMarketplaceMetaStore } from '../../state/uiStore';
     import { tStore as t } from '../../i18n';
+    import MarketplaceCapsule from '../hud/MarketplaceCapsule.svelte';
 
     let isRefreshing = false;
     let isEditorOpen = false;
@@ -29,6 +30,25 @@
         setTimeout(() => {
             isRefreshing = false;
         }, 600);
+    }
+
+    function handleRefreshMarketplace() {
+        skillsMarketplaceMetaStore.update((m) => ({ ...m, loading: true }));
+        postToHost({ type: 'refreshSkillsMarketplace', forceRefresh: true });
+    }
+
+    function handleMarketplaceOpen() {
+        if ($skillsMarketplaceStore.length === 0 && !$skillsMarketplaceMetaStore.loading) {
+            skillsMarketplaceMetaStore.update((m) => ({ ...m, loading: true }));
+            postToHost({ type: 'refreshSkillsMarketplace', forceRefresh: false });
+        }
+    }
+
+    function handleMarketplaceInstall(e) {
+        const item = e.detail?.item;
+        if (!item?.identifier) return;
+        postToHost({ type: 'installMarketplaceSkill', identifier: item.identifier });
+        showToast($t('marketplace.installing'));
     }
 
     function handleOpenSkillFile(skillPath) {
@@ -116,6 +136,16 @@
             </div>
         </div>
         <p class="panel-desc">{$t('skills.desc')}</p>
+        <MarketplaceCapsule
+            mode="skills"
+            items={$skillsMarketplaceStore}
+            loading={$skillsMarketplaceMetaStore.loading}
+            fromCache={$skillsMarketplaceMetaStore.fromCache}
+            error={$skillsMarketplaceMetaStore.error}
+            on:open={handleMarketplaceOpen}
+            on:refresh={handleRefreshMarketplace}
+            on:action={handleMarketplaceInstall}
+        />
         <input
             type="text"
             bind:value={$skillSearch}

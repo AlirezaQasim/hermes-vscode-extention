@@ -28,6 +28,8 @@
     let isFocused = false;
     let isCwdDropdownOpen = false;
     let isTelemetryHudOpen = false;
+    let isActionDockOpen = false;
+    let dockCloseTimer = null;
     let isDraggingOver = false;
     let isRecording = false;
     let recordingSeconds = 0;
@@ -105,6 +107,9 @@
             if (!e.target.closest('#capsule-context-pill') && !e.target.closest('#telemetry-hud-window')) {
                 isTelemetryHudOpen = false;
             }
+            if (!e.target.closest('.capsule-dock-wrap')) {
+                isActionDockOpen = false;
+            }
         };
         window.addEventListener('click', closeMenus);
         return () => window.removeEventListener('click', closeMenus);
@@ -117,7 +122,35 @@
         if (recordingInterval) {
             clearInterval(recordingInterval);
         }
+        if (dockCloseTimer) {
+            clearTimeout(dockCloseTimer);
+        }
     });
+
+    function openActionDock() {
+        if (dockCloseTimer) {
+            clearTimeout(dockCloseTimer);
+            dockCloseTimer = null;
+        }
+        isActionDockOpen = true;
+    }
+
+    function scheduleCloseActionDock() {
+        if (dockCloseTimer) clearTimeout(dockCloseTimer);
+        dockCloseTimer = setTimeout(() => {
+            isActionDockOpen = false;
+        }, 200);
+    }
+
+    function toggleActionDock() {
+        isActionDockOpen = !isActionDockOpen;
+    }
+
+    function goTab(tab) {
+        isActionDockOpen = false;
+        $activeTab = tab;
+        postToHost({ type: 'switchTab', tab });
+    }
 
     function formatTimer(secs) {
         const mins = String(Math.floor(secs / 60)).padStart(2, '0');
@@ -626,56 +659,79 @@
                     {/if}
                 </div>
 
-                <!-- Plus Button for Adding Files / Attachments -->
-                <button 
-                    type="button" 
-                    class="capsule-tool-btn capsule-attach-btn" 
-                    id="btn-capsule-attach" 
-                    title={$t('composer.attachTitle')}
-                    on:click={pickAttachment}
-                >＋</button>
-
-                <!-- New Chat Button -->
-                <button 
-                    type="button" 
-                    class="capsule-tool-btn capsule-new-chat-btn" 
-                    id="btn-capsule-new" 
-                    title={$t('composer.newChatTitle')}
-                    on:click={handleNewChat}
+                <!-- Purple Neon Hover Action Dock (+) — declutters prompt bar -->
+                <div
+                    class="capsule-dock-wrap"
+                    role="group"
+                    aria-label={$t('dock.title')}
+                    on:mouseenter={openActionDock}
+                    on:mouseleave={scheduleCloseActionDock}
                 >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle;">
-                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-                        <line x1="12" y1="8" x2="12" y2="14"></line>
-                        <line x1="9" y1="11" x2="15" y2="11"></line>
-                    </svg>
-                </button>
+                    <button
+                        type="button"
+                        class="capsule-tool-btn capsule-plus-neon {isActionDockOpen ? 'open' : ''}"
+                        id="btn-capsule-attach"
+                        aria-expanded={isActionDockOpen}
+                        aria-controls="capsule-action-dock"
+                        title={$t('dock.openMenu')}
+                        on:click|stopPropagation={toggleActionDock}
+                    >
+                        <span class="plus-glyph">＋</span>
+                    </button>
 
-                <!-- Clear Chat Button -->
-                <button 
-                    type="button" 
-                    class="capsule-tool-btn" 
-                    id="btn-capsule-clear" 
-                    title={$t('composer.clearTitle')}
-                    on:click={handleClearChat}
-                >🧹</button>
+                    {#if isActionDockOpen}
+                        <div
+                            id="capsule-action-dock"
+                            class="capsule-action-dock"
+                            role="menu"
+                            tabindex="-1"
+                            aria-label={$t('dock.title')}
+                            on:mouseenter={openActionDock}
+                            on:mouseleave={scheduleCloseActionDock}
+                        >
+                            <div class="dock-header">{$t('dock.title')}</div>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 0ms;" on:click={() => { isActionDockOpen = false; pickAttachment(); }}>
+                                <span class="dock-icon">📎</span>
+                                <span class="dock-label">{$t('dock.attach')}</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 30ms;" on:click={() => { isActionDockOpen = false; toggleVoiceRecording(); }}>
+                                <span class="dock-icon">🎙️</span>
+                                <span class="dock-label">{$t('dock.voice')}</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 60ms;" on:click={() => goTab('skills')}>
+                                <span class="dock-icon">⚡</span>
+                                <span class="dock-label">{$t('dock.skills')}</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 90ms;" on:click={() => goTab('plugins')}>
+                                <span class="dock-icon">🧩</span>
+                                <span class="dock-label">{$t('dock.plugins')}</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 120ms;" on:click={() => goTab('connectors')}>
+                                <span class="dock-icon">🔌</span>
+                                <span class="dock-label">{$t('dock.connectors')}</span>
+                            </button>
+                            <div class="dock-divider"></div>
+                            <button type="button" role="menuitem" class="dock-item" style="--stagger: 150ms;" on:click={() => { isActionDockOpen = false; handleNewChat(); }}>
+                                <span class="dock-icon">💬</span>
+                                <span class="dock-label">{$t('dock.newChat')}</span>
+                            </button>
+                            <button type="button" role="menuitem" class="dock-item dock-item-danger" style="--stagger: 180ms;" on:click={() => { isActionDockOpen = false; handleClearChat(); }}>
+                                <span class="dock-icon">🧹</span>
+                                <span class="dock-label">{$t('dock.clearChat')}</span>
+                            </button>
+                        </div>
+                    {/if}
+                </div>
             </div>
 
             <div class="capsule-right-tools">
-                <!-- Voice Recording Indicator or Button -->
+                <!-- Show recording indicator inline ONLY while actively recording -->
                 {#if isRecording}
                     <div class="voice-recording-pill">
                         <span class="recording-dot"></span>
                         <span>{formatTimer(recordingSeconds)}</span>
                         <button type="button" on:click={stopVoiceRecording} style="background:none; border:none; color:#ef4444; cursor:pointer;" title={$t('composer.stopRecTitle')}>■</button>
                     </div>
-                {:else}
-                    <button 
-                        type="button" 
-                        class="capsule-mic-btn" 
-                        id="btn-capsule-mic" 
-                        title={$t('composer.voiceTitle')}
-                        on:click={toggleVoiceRecording}
-                    >🎙️</button>
                 {/if}
 
                 {#if $isStreaming}

@@ -951,13 +951,16 @@ def _read_hermes_env_and_cfg(h_home):
     if cfg_file.exists():
         try:
             content = cfg_file.read_text(encoding="utf-8", errors="ignore")
-            m_def = re.search(r"(?m)^\s*default:\s*['\"]?([^\r\n'\"]+)['\"]?", content)
+            m_model_blk = re.search(r"(?m)^model:\s*\r?\n((?:[ \t]+[^\r\n]*\r?\n?)*)", content)
+            model_text = m_model_blk.group(1) if m_model_blk else content
+            m_def = re.search(r"(?m)^\s*default:\s*['\"]?([^\r\n'\"]+)['\"]?", model_text)
             if m_def:
                 cur_model = m_def.group(1).strip()
-            m_prov = re.search(r"(?m)^\s*provider:\s*['\"]?([^\r\n'\"]+)['\"]?", content)
+            m_prov = re.search(r"(?m)^\s*provider:\s*['\"]?([^\r\n'\"]+)['\"]?", model_text)
             if m_prov:
-                cur_provider = m_prov.group(1).strip()
-            m_base = re.search(r"(?m)^\s*base_url:\s*['\"]?([^\r\n'\"]+)['\"]?", content)
+                raw_prov = m_prov.group(1).strip()
+                cur_provider = re.split(r"[\s:]", raw_prov)[0].strip() or "openrouter"
+            m_base = re.search(r"(?m)^\s*base_url:\s*['\"]?([^\r\n'\"]+)['\"]?", model_text)
             if m_base:
                 cur_base_url = m_base.group(1).strip()
             m_re = re.search(r"(?m)^\s*reasoning_effort:\s*['\"]?([^\r\n'\"]+)['\"]?", content)
@@ -982,7 +985,7 @@ def _read_hermes_env_and_cfg(h_home):
 
 def _probe_openrouter_live(api_key="", timeout=4.5):
     res = {"keyStatus": "missing", "keyDetail": "No API key configured", "models": [], "quota": {}}
-    hdrs = {"User-Agent": "Hermes-VSCode/1.0.4"}
+    hdrs = {"User-Agent": "Hermes-VSCode/1.0.6"}
     if api_key:
         k_hdrs = {**hdrs, "Authorization": f"Bearer {api_key}"}
         code, kdata = _http_json("https://openrouter.ai/api/v1/key", k_hdrs, timeout=timeout)
@@ -1117,7 +1120,7 @@ def _probe_openai_compat_live(pid, base_url, api_key, timeout=3.5):
     if not b:
         return {"keyStatus": "unverified", "keyDetail": "Key present (no probe endpoint)", "models": []}
     url = f"{b}/models"
-    hdrs = {"User-Agent": "Hermes-VSCode/1.0.4"}
+    hdrs = {"User-Agent": "Hermes-VSCode/1.0.6"}
     if api_key:
         hdrs["Authorization"] = f"Bearer {api_key}"
     code, data = _http_json(url, hdrs, timeout=timeout)

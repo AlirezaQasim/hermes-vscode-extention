@@ -28,6 +28,9 @@
             $activeTab = 'skills';
         } else if (cmd === '/plugins') {
             $activeTab = 'plugins';
+        } else if (cmd === '/connectors') {
+            $activeTab = 'connectors';
+            postToHost({ type: 'switchTab', tab: 'connectors' });
         } else if (cmd === '/approve') {
             const next = !$autoApproveSetting;
             $autoApproveSetting = next;
@@ -75,6 +78,11 @@
             <button type="button" class="popup-item" on:click={() => selectCommand('/plugins')}>
                 <span class="cmd-name">/plugins</span>
                 <span class="cmd-desc">{$t('cmd.plugins.desc')}</span>
+                <span class="cmd-key">↵</span>
+            </button>
+            <button type="button" class="popup-item" on:click={() => selectCommand('/connectors')}>
+                <span class="cmd-name">/connectors</span>
+                <span class="cmd-desc">{$t('cmd.connectors.desc')}</span>
                 <span class="cmd-key">↵</span>
             </button>
             <button type="button" class="popup-item" on:click={() => selectCommand('/approve')}>

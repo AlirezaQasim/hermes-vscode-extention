@@ -14,7 +14,7 @@ import { FileSystemHandler } from './handlers/fileSystemHandler';
 import { TerminalHandler } from './handlers/terminalHandler';
 import { Logger } from './utils/logger';
 import { getHermesSafeCwd } from './utils/hermesPaths';
-import { ConfigService, PluginService, SessionService, SkillService } from './services';
+import { ConfigService, ConnectorService, MarketplaceService, PluginService, SessionService, SkillService } from './services';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -37,6 +37,8 @@ export interface ExtensionContext {
     sessionService: SessionService;
     skillService: SkillService;
     pluginService: PluginService;
+    marketplaceService: MarketplaceService;
+    connectorService: ConnectorService;
     logger: Logger;
     isConnected: boolean;
     currentSessionId: string | null;
@@ -72,6 +74,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const sessionService = new SessionService(logger);
     const skillService = new SkillService(logger);
     const pluginService = new PluginService(logger);
+    const marketplaceService = new MarketplaceService(logger);
+    const connectorService = new ConnectorService(logger);
 
     const chatProvider = new ChatViewProvider(
         context,
@@ -80,7 +84,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         configService,
         sessionService,
         skillService,
-        pluginService
+        pluginService,
+        marketplaceService,
+        connectorService
     );
     const sessionsProvider = new SessionsViewProvider(context, logger);
     const skillsProvider = new SkillsViewProvider(context, logger);
@@ -110,6 +116,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         sessionService,
         skillService,
         pluginService,
+        marketplaceService,
+        connectorService,
         logger,
         isConnected: false,
         currentSessionId: null,
@@ -222,6 +230,7 @@ export async function deactivate(): Promise<void> {
     extensionContext?.sessionService.dispose();
     extensionContext?.skillService.dispose();
     extensionContext?.pluginService.dispose();
+    extensionContext?.connectorService.dispose();
     extensionContext?.logger.info('Hermes Agent extension deactivated');
 }
 

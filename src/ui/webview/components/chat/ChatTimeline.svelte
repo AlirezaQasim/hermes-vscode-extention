@@ -8,6 +8,24 @@
     let prevMessageCount = 0;
     let prevLastMsgId = '';
     let shouldAutoScroll = true;
+    let isSubagentPanelOpen = false;
+
+    $: subagentCalls = (() => {
+        const list = [];
+        for (const msg of $messages) {
+            if (!msg.toolCalls || !Array.isArray(msg.toolCalls)) continue;
+            for (const tc of msg.toolCalls) {
+                const nm = (tc.name || tc.title || '').toLowerCase();
+                if (nm.includes('delegate') || nm.includes('subagent') || nm.includes('spawn_agent')) {
+                    list.push(tc);
+                }
+            }
+        }
+        return list;
+    })();
+    $: subagentsRunning = subagentCalls.filter((tc) => tc.status === 'running').length;
+    $: subagentsDone = subagentCalls.filter((tc) => tc.status === 'done' || tc.status === 'completed').length;
+    $: subagentsError = subagentCalls.filter((tc) => tc.status === 'error' || tc.status === 'failed').length;
 
     function handleScroll() {
         if (!timelineContainer) return;
@@ -204,6 +222,40 @@
 </script>
 
 <div id="messages-container" class="messages-container" bind:this={timelineContainer} on:scroll={handleScroll}>
+    {#if subagentCalls.length > 0}
+        <div class="subagent-summary-bar" role="region" aria-label={$t('subagents.title')}>
+            <button type="button" class="subagent-summary-toggle" on:click={() => (isSubagentPanelOpen = !isSubagentPanelOpen)}>
+                <span class="subagent-summary-left">
+                    <span>🤖</span>
+                    <span class="subagent-summary-title">{$t('subagents.count', { count: subagentCalls.length })}</span>
+                </span>
+                <span class="subagent-summary-pills">
+                    {#if subagentsRunning > 0}
+                        <span class="subagent-pill running">{subagentsRunning} {$t('subagents.running')}</span>
+                    {/if}
+                    {#if subagentsDone > 0}
+                        <span class="subagent-pill done">{subagentsDone} {$t('subagents.done')}</span>
+                    {/if}
+                    {#if subagentsError > 0}
+                        <span class="subagent-pill error">{subagentsError} {$t('subagents.error')}</span>
+                    {/if}
+                    <span class="subagent-caret">{isSubagentPanelOpen ? '▴' : '▾'}</span>
+                </span>
+            </button>
+            {#if isSubagentPanelOpen}
+                <div class="subagent-summary-list">
+                    {#each subagentCalls as sa (sa.id)}
+                        <div class="subagent-summary-item">
+                            <span class="bidi-plaintext" dir="auto">{sa.title || sa.args?.goal || sa.args?.task || sa.name}</span>
+                            <span class="subagent-pill {sa.status === 'running' ? 'running' : sa.status === 'error' || sa.status === 'failed' ? 'error' : 'done'}">
+                                {sa.status === 'running' ? $t('subagents.running') : sa.status === 'error' || sa.status === 'failed' ? $t('subagents.error') : $t('subagents.done')}
+                            </span>
+                        </div>
+                    {/each}
+                </div>
+            {/if}
+        </div>
+    {/if}
     {#each $messages as msg (msg.id)}
         {#if msg.role === 'user'}
             <div class="message role-user" data-id={msg.id}>

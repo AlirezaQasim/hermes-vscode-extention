@@ -1,5 +1,14 @@
 import { writable } from 'svelte/store';
-import type { CatalogSyncState, PluginInfo, SystemStatusInfo, TabId, WebviewToHostMessage } from '../types';
+import type {
+    CatalogSyncState,
+    ConnectorInfo,
+    MarketplaceSkillItem,
+    NotificationItem,
+    PluginInfo,
+    SystemStatusInfo,
+    TabId,
+    WebviewToHostMessage
+} from '../types';
 
 declare function acquireVsCodeApi(): {
     postMessage(message: any): void;
@@ -7,14 +16,13 @@ declare function acquireVsCodeApi(): {
     setState(state: any): void;
 };
 
-// Acquire VS Code API singleton
 let vsCodeApi: ReturnType<typeof acquireVsCodeApi> | null = null;
 try {
     if (typeof acquireVsCodeApi === 'function') {
         vsCodeApi = acquireVsCodeApi();
     }
 } catch {
-    // In standalone browser testing
+    // Standalone test environment
 }
 
 export function postToHost(message: WebviewToHostMessage): void {
@@ -30,7 +38,7 @@ export const isConnected = writable<boolean>(false);
 export const autoApproveSetting = writable<boolean>(false);
 export const autoSyncOnStartupSetting = writable<boolean>(true);
 export const cwdSetting = writable<string>('');
-export const appVersion = writable<string>('1.0.5');
+export const appVersion = writable<string>('1.0.6');
 
 export interface AgentActivity {
     state: 'idle' | 'thinking' | 'streaming' | 'tool' | 'writing_skill' | 'syncing';
@@ -69,6 +77,9 @@ export function closeModal(): void {
 }
 
 export const toastStore = writable<string | null>(null);
+export const notificationsStore = writable<NotificationItem[]>([]);
+export const isNotifTrayOpen = writable<boolean>(false);
+
 export const voiceTranscriptStore = writable<{ text: string; timestamp: number } | null>(null);
 export const catalogSyncStore = writable<CatalogSyncState>({
     syncing: false,
@@ -77,13 +88,66 @@ export const catalogSyncStore = writable<CatalogSyncState>({
     blocking: false
 });
 export const pluginsListStore = writable<PluginInfo[]>([]);
+export const pluginsCatalogMetaStore = writable<{ fromCache: boolean; error: string | null }>({
+    fromCache: false,
+    error: null
+});
+export const skillsMarketplaceStore = writable<MarketplaceSkillItem[]>([]);
+export const skillsMarketplaceMetaStore = writable<{ fromCache: boolean; error: string | null; loading: boolean }>({
+    fromCache: false,
+    error: null,
+    loading: false
+});
+export const connectorsListStore = writable<ConnectorInfo[]>([]);
+export const connectorsMetaStore = writable<{ authRequired: boolean; error: string | null; loading: boolean }>({
+    authRequired: false,
+    error: null,
+    loading: false
+});
+export const connectorConnectingStore = writable<{ app: string; url?: string | null } | null>(null);
 export const systemStatusStore = writable<SystemStatusInfo | null>(null);
 
-let toastTimer: any = null;
-export function showToast(message: string, duration: number = 2800): void {
-    if (toastTimer) clearTimeout(toastTimer);
-    toastStore.set(message);
-    toastTimer = setTimeout(() => {
-        toastStore.set(null);
-    }, duration);
+const notifTimers = new Map<string, any>();
+
+function detectLevel(message: string): NotificationItem['level'] {
+    if (message.startsWith('⚠️') || /warn|offline|invalid/i.test(message)) return 'warning';
+    if (message.startsWith('❌') || /fail|error/i.test(message)) return 'error';
+    if (message.startsWith('✓') || message.startsWith('✅') || /saved|success|completed|connected|created/i.test(message)) return 'success';
+    return 'info';
+}
+
+export function dismissNotification(id: string): void {
+    const t = notifTimers.get(id);
+    if (t) {
+        clearTimeout(t);
+        notifTimers.delete(id);
+    }
+    notificationsStore.update((list) => list.filter((item) => item.id !== id));
+}
+
+export function clearNotifications(): void {
+    for (const t of notifTimers.values()) clearTimeout(t);
+    notifTimers.clear();
+    notificationsStore.set([]);
+    toastStore.set(null);
+}
+
+export function pushNotification(message: string, level?: NotificationItem['level'], duration: number = 3600): void {
+    const cleanMsg = String(message || '').trim();
+    if (!cleanMsg) return;
+    const id = `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const resolvedLevel = level || detectLevel(cleanMsg);
+    notificationsStore.update((list) => [{ id, message: cleanMsg, level: resolvedLevel, timestamp: Date.now() }, ...list].slice(0, 8));
+    toastStore.set(cleanMsg);
+
+    if (duration > 0) {
+        const timer = setTimeout(() => {
+            dismissNotification(id);
+        }, duration);
+        notifTimers.set(id, timer);
+    }
+}
+
+export function showToast(message: string, duration: number = 3200): void {
+    pushNotification(message, undefined, duration);
 }

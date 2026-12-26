@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.6] - 2026-12-27
+
+### Added
+- **Live Hermes Update Watcher (`install-stamp.json`):** Watches `%LOCALAPPDATA%\hermes\hermes-agent\install-stamp.json` plus model caches so in-terminal Hermes updates trigger a non-blocking background sync inside the dynamic status capsule without restarting VS Code.
+- **Purple Neon Hover Action Dock (`+`):** Decluttered the prompt capsule by consolidating Attach, Voice Note, Skills, Plugins, Connectors, New Chat, and Clear History inside a purple neon hover menu with staggered dynamic animations (and full click/keyboard support).
+- **Compact Hover Navigation Drawer (`HudNavbar`):** Streamlined the top navbar into a minimal bar with an animated hover/click drawer revealing all views (`Chat`, `Sessions`, `Skills`, `Plugins`, `Connectors`, `Models & Settings`) with live badge counters and a Notification Bell.
+- **Connectors Tab (Live OAuth via `hermes connectors`):** Added `ConnectorService` and `ConnectorsPanel` driven directly by `hermes connectors` (`list`, `accounts`, `connect` opening the official browser OAuth URL via `vscode.env.openExternal` with copy-link & cancel controls, `disconnect`, `enable/disable`, and `hermes auth upgrade` guidance). Zero hardcoding, zero separate DB.
+- **Live Contextual Marketplace Hover Capsules:** Added `MarketplaceService` reading `skills-index.json` and upgraded `PluginService` to support official mirrors with a `16 MB` cap (fixing truncation past `2 MiB`), HTTPS host allowlisting, `ETag` caching, and honest offline/cached fallbacks across `Skills`, `Plugins`, and `Connectors`.
+- **Subagent Summary & Notification Tray:** Added collapsible live `session-subagent-summary` tracking for delegated tasks and a lightweight Notification Tray + capped non-overlapping toast stack.
+
+### Fixed
+- **Provider Parser & Empty Model Dropdown:** Sanitized `model.provider` in `ConfigService.ts`, scoped `model:` block parsing in `hermesDb.py` to prevent `api_mode` bleed, and added reactive provider auto-snap in `ModelsPanel.svelte` to eliminate `(0 models)` empty dropdowns.
+- **RTL Operator Rows & Card Hover Consistency:** Fixed `#rank` bidi ordering beside English operator names in RTL mode and added matching Obsidian-Gold neon `:hover` glow + `backdrop-filter` to `.config-form-card.obsidian-card`.
+
 ## [1.0.5] - 2026-12-24
 
 ### Added

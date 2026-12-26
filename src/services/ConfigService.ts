@@ -187,6 +187,7 @@ export class ConfigService extends EventEmitter {
     private configPath: string;
     private envPath: string;
     private fileWatcher: fs.FSWatcher | null = null;
+    private agentDirWatcher: fs.FSWatcher | null = null;
     private debounceTimer: NodeJS.Timeout | null = null;
     private lastSyncedCatalog: ModelConfigData | null = null;
 
@@ -222,16 +223,38 @@ export class ConfigService extends EventEmitter {
         } catch (error) {
             this.logger.warn('Failed to start Hot-Reload FileWatcher:', error);
         }
+
+        // Watch hermes-agent/install-stamp.json to detect in-terminal Hermes upgrades without restarting VS Code
+        try {
+            const agentDir = path.join(this.hermesHome, 'hermes-agent');
+            if (fs.existsSync(agentDir)) {
+                this.agentDirWatcher = fs.watch(agentDir, (_eventType, filename) => {
+                    if (!filename) return;
+                    if (filename.toString().toLowerCase() === 'install-stamp.json') {
+                        this.onFileChanged('install-stamp.json');
+                    }
+                });
+                this.agentDirWatcher.on('error', (err) => {
+                    this.logger.warn('Hermes install-stamp watcher error:', err);
+                });
+            }
+        } catch (error) {
+            this.logger.debug('Could not watch hermes-agent/install-stamp.json:', error);
+        }
     }
 
     private onFileChanged(filename: string): void {
         if (this.debounceTimer) {
             clearTimeout(this.debounceTimer);
         }
-        // 50ms debounce for atomic writes and manual editor saves
+        // 150ms debounce for atomic writes, updates, and manual editor saves
         this.debounceTimer = setTimeout(async () => {
-            this.logger.info(`Detected external config update (${filename}). Hot-reloading settings...`);
+            this.logger.info(`Detected external update (${filename}). Hot-reloading settings...`);
             try {
+                const lower = filename.toLowerCase();
+                if (lower === 'install-stamp.json' || lower === 'provider_models_cache.json' || lower === 'models_dev_cache.json') {
+                    this.emit('hermesUpdated', { filename });
+                }
                 const config = await this.readConfig();
                 const env = await this.readEnv();
                 const modelConfig = await this.getModelConfig();
@@ -239,7 +262,7 @@ export class ConfigService extends EventEmitter {
             } catch (err) {
                 this.logger.error('Error during config hot-reload:', err);
             }
-        }, 50);
+        }, 150);
     }
 
     public async readConfig(): Promise<Record<string, any>> {
@@ -289,7 +312,9 @@ export class ConfigService extends EventEmitter {
 
         const modelSection = config['model'] || {};
         const agentSection = config['agent'] || {};
-        const curProvider = modelSection['provider'] || 'openrouter';
+        const rawCurProvider = typeof modelSection['provider'] === 'string' ? modelSection['provider'].trim() : '';
+        const sanitizedProvider = rawCurProvider ? (rawCurProvider.split(/[\s:]/)[0] || '').trim().toLowerCase() : '';
+        const curProvider = /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(sanitizedProvider) ? sanitizedProvider : 'openrouter';
         const curModel = modelSection['default'] || '';
         const curBaseUrl = modelSection['base_url'] || '';
         const curReasoningEffort = agentSection['reasoning_effort'] || 'high';
@@ -1009,6 +1034,10 @@ export class ConfigService extends EventEmitter {
         if (this.fileWatcher) {
             this.fileWatcher.close();
             this.fileWatcher = null;
+        }
+        if (this.agentDirWatcher) {
+            this.agentDirWatcher.close();
+            this.agentDirWatcher = null;
         }
         if (this.debounceTimer) {
             clearTimeout(this.debounceTimer);

@@ -5,7 +5,16 @@ import * as os from 'os';
 import * as crypto from 'crypto';
 import { spawn, type ChildProcess } from 'child_process';
 import type { Logger } from '../utils/logger';
-import { ConfigService, PluginService, SessionService, SkillService, type SystemStatusInfo } from '../services';
+import {
+    ConfigService,
+    ConnectorService,
+    MarketplaceService,
+    PluginService,
+    SessionService,
+    SkillService,
+    type ConnectorInfo,
+    type SystemStatusInfo
+} from '../services';
 
 interface ChatMessage {
     id: string;
@@ -30,6 +39,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private sessionService: SessionService;
     private skillService: SkillService;
     private pluginService: PluginService;
+    private marketplaceService: MarketplaceService;
+    private connectorService: ConnectorService;
     private messages: ChatMessage[] = [];
     private connected = false;
     private currentSessionId: string | null = null;
@@ -55,10 +66,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private pendingThinking: string = '';
     private selectedCwd: string | null = null;
     private isStreamingInsideThink: boolean = false;
-    private activeTab: 'chat' | 'sessions' | 'skills' | 'plugins' | 'models' | 'settings' = 'chat';
+    private activeTab: 'chat' | 'sessions' | 'skills' | 'plugins' | 'connectors' | 'models' | 'settings' = 'chat';
     private allSessions: any[] = [];
     private allSkills: any[] = [];
     private allPlugins: any[] = [];
+    private allConnectors: ConnectorInfo[] = [];
     private systemStatus: SystemStatusInfo | null = null;
     private modelConfig: any = null;
     private agentActivity: {
@@ -80,7 +92,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         configService?: ConfigService,
         sessionService?: SessionService,
         skillService?: SkillService,
-        pluginService?: PluginService
+        pluginService?: PluginService,
+        marketplaceService?: MarketplaceService,
+        connectorService?: ConnectorService
     ) {
         this.context = context;
         this.logger = logger;
@@ -89,11 +103,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.sessionService = sessionService || new SessionService(logger);
         this.skillService = skillService || new SkillService(logger);
         this.pluginService = pluginService || new PluginService(logger);
+        this.marketplaceService = marketplaceService || new MarketplaceService(logger);
+        this.connectorService = connectorService || new ConnectorService(logger);
 
         // Hot-reload event when .env or config.yaml is edited in Notepad / terminal
         this.configService.on('configChanged', ({ modelConfig }) => {
             this.modelConfig = modelConfig;
             this.refresh();
+        });
+
+        // Auto non-blocking background sync when Hermes core or model caches update in-terminal (no VS Code restart needed)
+        this.configService.on('hermesUpdated', () => {
+            this.syncLiveCatalog(true, 'sync.stage.catalog', { blocking: false, source: 'background' }).catch(() => {});
         });
 
         // Bidirectional disk sync for shared Skills and Plugins directories (CLI / GUI <-> VS Code)
@@ -280,7 +301,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.hydrateSessionTokenUsage().then(() => this.refresh());
     }
 
-    setActiveTab(tab: 'chat' | 'sessions' | 'skills' | 'plugins' | 'models' | 'settings'): void {
+    setActiveTab(tab: 'chat' | 'sessions' | 'skills' | 'plugins' | 'connectors' | 'models' | 'settings'): void {
         this.activeTab = tab;
         this.refresh();
     }
@@ -767,7 +788,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     private async handleMessage(message: any): Promise<void> {
         if (!message || typeof message.type !== 'string') return;
-        const allowedTabs = new Set(['chat', 'sessions', 'skills', 'plugins', 'models', 'settings']);
+        const allowedTabs = new Set(['chat', 'sessions', 'skills', 'plugins', 'connectors', 'models', 'settings']);
 
         switch (message.type) {
             case 'sendPrompt':
@@ -794,7 +815,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 break;
             case 'switchTab':
                 this.activeTab = allowedTabs.has(message.tab) ? message.tab : 'chat';
-                if (this.activeTab !== 'chat') {
+                if (this.activeTab === 'connectors') {
+                    this.refreshConnectorsAsync();
+                } else if (this.activeTab !== 'chat') {
                     await this.loadDashboardData();
                 }
                 this.refresh();
@@ -948,9 +971,121 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 this.view?.webview.postMessage({
                     type: 'pluginsList',
                     plugins: res.plugins,
+                    fromCache: Boolean(res.fromCache),
                     catalogError: res.catalogError
                 });
                 this.refresh();
+                break;
+            }
+            case 'refreshSkillsMarketplace': {
+                const res = await this.marketplaceService.getSkillsMarketplace(Boolean(message.forceRefresh));
+                this.view?.webview.postMessage({
+                    type: 'skillsMarketplaceList',
+                    skills: res.skills,
+                    fromCache: res.fromCache,
+                    error: res.error
+                });
+                break;
+            }
+            case 'installMarketplaceSkill': {
+                if (typeof message.identifier === 'string' && message.identifier.trim()) {
+                    const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
+                    const acpCmd = ctx?.config?.get('acpCommand', 'hermes');
+                    const result = await this.marketplaceService.installMarketplaceSkill(message.identifier, acpCmd);
+                    this.allSkills = await this.skillService.getSkills();
+                    this.view?.webview.postMessage({
+                        type: 'skillMarketplaceInstallResult',
+                        identifier: message.identifier,
+                        success: result.success,
+                        output: result.output
+                    });
+                    this.refresh();
+                }
+                break;
+            }
+            case 'refreshConnectors':
+                await this.refreshConnectorsAsync();
+                break;
+            case 'connectorAction': {
+                const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
+                const acpCmd = ctx?.config?.get('acpCommand', 'hermes');
+                if (typeof message.app !== 'string' || !message.app.trim()) break;
+                const app = message.app.trim().toLowerCase();
+                if (message.action === 'connect') {
+                    const started = this.connectorService.startConnectFlow(app, {
+                        alias: typeof message.alias === 'string' ? message.alias : undefined,
+                        configuredCommand: acpCmd,
+                        onAuthUrl: (url) => {
+                            this.view?.webview.postMessage({ type: 'connectorConnectUrl', app, url });
+                            vscode.env.openExternal(vscode.Uri.parse(url));
+                        },
+                        onComplete: async (result) => {
+                            await this.refreshConnectorsAsync();
+                            this.view?.webview.postMessage({
+                                type: 'connectorActionResult',
+                                action: 'connect',
+                                app: result.app,
+                                success: result.success,
+                                output: result.output
+                            });
+                        }
+                    });
+                    if (!started.started) {
+                        this.view?.webview.postMessage({
+                            type: 'connectorActionResult',
+                            action: 'connect',
+                            app,
+                            success: false,
+                            output: started.error || 'Could not start connect flow'
+                        });
+                    }
+                } else if (message.action === 'disconnect') {
+                    const result = await this.connectorService.disconnectAccount(
+                        app,
+                        typeof message.alias === 'string' ? message.alias : undefined,
+                        acpCmd
+                    );
+                    await this.refreshConnectorsAsync();
+                    this.view?.webview.postMessage({
+                        type: 'connectorActionResult',
+                        action: 'disconnect',
+                        app,
+                        success: result.success,
+                        output: result.output
+                    });
+                } else if (message.action === 'enable' || message.action === 'disable') {
+                    const result = await this.connectorService.setConnectorEnabled(app, message.action === 'enable', acpCmd);
+                    await this.refreshConnectorsAsync();
+                    this.view?.webview.postMessage({
+                        type: 'connectorActionResult',
+                        action: message.action,
+                        app,
+                        success: result.success,
+                        output: result.output
+                    });
+                }
+                break;
+            }
+            case 'cancelConnectorConnect':
+                this.connectorService.cancelConnectFlow();
+                this.view?.webview.postMessage({ type: 'connectorActionResult', action: 'cancel', app: '', success: true, output: '' });
+                break;
+            case 'openExternalUrl':
+                if (typeof message.url === 'string') {
+                    try {
+                        const parsed = new URL(message.url);
+                        if (parsed.protocol === 'https:') {
+                            await vscode.env.openExternal(vscode.Uri.parse(parsed.toString()));
+                        }
+                    } catch {
+                        // ignore invalid URL
+                    }
+                }
+                break;
+            case 'runAuthUpgradeTerminal': {
+                const term = vscode.window.createTerminal({ name: 'Hermes Auth Upgrade' });
+                term.show();
+                term.sendText('hermes auth upgrade');
                 break;
             }
             case 'refreshSystemStatus':
@@ -1811,6 +1946,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
+    private async refreshConnectorsAsync(): Promise<void> {
+        const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
+        const acpCmd = ctx?.config?.get('acpCommand', 'hermes');
+        const res = await this.connectorService.listConnectors(acpCmd);
+        this.allConnectors = res.connectors;
+        this.view?.webview.postMessage({
+            type: 'connectorsList',
+            connectors: res.connectors,
+            authRequired: res.authRequired,
+            error: res.error
+        });
+        this.refresh();
+    }
+
     refresh(): void {
         if (this.view) {
             const ctx = this.getContext ? this.getContext() : (global as any).hermesExtensionContext;
@@ -1834,6 +1983,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 sessions: this.allSessions,
                 skills: this.allSkills,
                 plugins: this.allPlugins,
+                connectors: this.allConnectors,
                 systemStatus: this.systemStatus,
                 agentActivity: this.agentActivity,
                 config: {
@@ -1841,7 +1991,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                     autoSyncOnStartup,
                     language,
                     cwd: currentCwd,
-                    version: this.context.extension?.packageJSON?.version || '1.0.5'
+                    version: this.context.extension?.packageJSON?.version || '1.0.6'
                 }
             });
         }

@@ -11,11 +11,20 @@
         modalStore,
         closeModal,
         openModal,
-        toastStore,
+        notificationsStore,
+        isNotifTrayOpen,
+        dismissNotification,
+        clearNotifications,
         showToast,
         voiceTranscriptStore,
         catalogSyncStore,
         pluginsListStore,
+        pluginsCatalogMetaStore,
+        skillsMarketplaceStore,
+        skillsMarketplaceMetaStore,
+        connectorsListStore,
+        connectorsMetaStore,
+        connectorConnectingStore,
         systemStatusStore,
         postToHost
     } from '../state/uiStore';
@@ -43,6 +52,7 @@
     import SessionsPanel from './panels/SessionsPanel.svelte';
     import SkillsPanel from './panels/SkillsPanel.svelte';
     import PluginsPanel from './panels/PluginsPanel.svelte';
+    import ConnectorsPanel from './panels/ConnectorsPanel.svelte';
     import ModelsPanel from './panels/ModelsPanel.svelte';
 
     let lastHostLanguage = null;
@@ -57,29 +67,26 @@
     }
 
     onMount(() => {
+        const handleOutsideClick = (e) => {
+            if ($isNotifTrayOpen && !e.target.closest('#hud-notif-bell') && !e.target.closest('#notif-tray-panel')) {
+                $isNotifTrayOpen = false;
+            }
+        };
+
         const handleMessage = (event) => {
             const data = event.data;
             if (!data) return;
 
-            // Fast-path for live millisecond token streaming
             if (data.type === 'streamChunk') {
                 $isStreaming = true;
                 if (data.agentActivity) {
                     $agentActivity = data.agentActivity;
-                    if (data.agentActivity.state === 'idle') {
-                        $isStreaming = false;
-                    }
+                    if (data.agentActivity.state === 'idle') $isStreaming = false;
                 }
                 messages.update((list) => {
                     let lastMsg = list[list.length - 1];
                     if (!lastMsg || lastMsg.role !== 'assistant') {
-                        lastMsg = {
-                            id: `msg-${Date.now()}`,
-                            role: 'assistant',
-                            content: '',
-                            thinking: '',
-                            timestamp: new Date()
-                        };
+                        lastMsg = { id: `msg-${Date.now()}`, role: 'assistant', content: '', thinking: '', timestamp: new Date() };
                         list.push(lastMsg);
                     }
                     if (data.chunkType === 'thought') {
@@ -92,26 +99,16 @@
                 return;
             }
 
-            // Real-time tool execution / skill creation
             if (data.type === 'toolCall') {
                 $isStreaming = true;
                 if (data.agentActivity) {
                     $agentActivity = data.agentActivity;
-                    if (data.agentActivity.state === 'idle') {
-                        $isStreaming = false;
-                    }
+                    if (data.agentActivity.state === 'idle') $isStreaming = false;
                 }
                 messages.update((list) => {
                     let lastMsg = list[list.length - 1];
                     if (!lastMsg || lastMsg.role !== 'assistant') {
-                        lastMsg = {
-                            id: `msg-${Date.now()}`,
-                            role: 'assistant',
-                            content: '',
-                            thinking: '',
-                            toolCalls: [],
-                            timestamp: new Date()
-                        };
+                        lastMsg = { id: `msg-${Date.now()}`, role: 'assistant', content: '', thinking: '', toolCalls: [], timestamp: new Date() };
                         list.push(lastMsg);
                     }
                     lastMsg.toolCalls = lastMsg.toolCalls || [];
@@ -124,12 +121,10 @@
             if (data.type === 'toolCallUpdate') {
                 if (data.agentActivity) {
                     $agentActivity = data.agentActivity;
-                    if (data.agentActivity.state === 'idle') {
-                        $isStreaming = false;
-                    }
+                    if (data.agentActivity.state === 'idle') $isStreaming = false;
                 }
                 messages.update((list) => {
-                    let lastMsg = list[list.length - 1];
+                    const lastMsg = list[list.length - 1];
                     if (lastMsg && lastMsg.toolCalls) {
                         const tc = lastMsg.toolCalls.find((item) => item.id === data.update.id);
                         if (tc) {
@@ -145,31 +140,20 @@
 
             if (data.type === 'turnComplete') {
                 $isStreaming = false;
-                if (data.agentActivity) {
-                    $agentActivity = data.agentActivity;
-                    if (data.agentActivity.state === 'idle') {
-                        $isStreaming = false;
-                    }
-                } else {
-                    $agentActivity = { state: 'idle', label: 'Local CLI' };
-                }
+                $agentActivity = data.agentActivity || { state: 'idle', label: 'Local CLI' };
                 return;
             }
 
             if (data.type === 'attachmentsSelected') {
                 if (data.attachments && Array.isArray(data.attachments)) {
-                    attachmentsStore.update(list => [...list, ...data.attachments]);
+                    attachmentsStore.update((list) => [...list, ...data.attachments]);
                 }
                 return;
             }
 
             if (data.type === 'projectFolders') {
-                if (data.folders) {
-                    projectFoldersStore.set(data.folders);
-                }
-                if (data.currentCwd) {
-                    currentCwdStore.set(data.currentCwd);
-                }
+                if (data.folders) projectFoldersStore.set(data.folders);
+                if (data.currentCwd) currentCwdStore.set(data.currentCwd);
                 return;
             }
 
@@ -177,30 +161,21 @@
                 messages.set([]);
                 attachmentsStore.set([]);
                 isStreaming.set(false);
-                if (data.sessionId) {
-                    currentSessionId.set(data.sessionId);
-                }
+                if (data.sessionId) currentSessionId.set(data.sessionId);
                 showToast($t('modal.clearChatSuccess'));
                 return;
             }
 
             if (data.type === 'contextCompressed') {
-                if (data.success) {
-                    showToast($t('modal.compressSuccess'));
-                } else {
-                    showToast(`⚠️ ${data.error || $t('modal.compressError')}`);
-                }
+                if (data.success) showToast($t('modal.compressSuccess'));
+                else showToast(`⚠️ ${data.error || $t('modal.compressError')}`);
                 return;
             }
 
             if (data.type === 'voiceRecordingState') {
-                if (data.state === 'recording') {
-                    showToast(`🎙️ ${$t('voice.recording')}`);
-                } else if (data.state === 'processing') {
-                    showToast(`⏳ ${$t('voice.processing')}`);
-                } else if (data.state === 'error') {
-                    showToast(`⚠️ ${data.error || $t('voice.error')}`);
-                }
+                if (data.state === 'recording') showToast(`🎙️ ${$t('voice.recording')}`);
+                else if (data.state === 'processing') showToast(`⏳ ${$t('voice.processing')}`);
+                else if (data.state === 'error') showToast(`⚠️ ${data.error || $t('voice.error')}`);
                 return;
             }
 
@@ -208,9 +183,7 @@
                 if (data.attachment) {
                     addAttachment(data.attachment);
                     showToast(`🎙️ ${$t('voice.attached')}`);
-                    if (data.warning) {
-                        setTimeout(() => showToast(data.warning), 1500);
-                    }
+                    if (data.warning) setTimeout(() => showToast(data.warning), 1500);
                 }
                 return;
             }
@@ -226,35 +199,68 @@
             }
 
             if (data.type === 'catalogSyncState') {
-                if (data.catalogSyncState) {
-                    catalogSyncStore.set(data.catalogSyncState);
-                }
+                if (data.catalogSyncState) catalogSyncStore.set(data.catalogSyncState);
                 return;
             }
 
             if (data.type === 'pluginsList') {
-                if (Array.isArray(data.plugins)) {
-                    pluginsListStore.set(data.plugins);
+                if (Array.isArray(data.plugins)) pluginsListStore.set(data.plugins);
+                pluginsCatalogMetaStore.set({ fromCache: Boolean(data.fromCache), error: data.catalogError || null });
+                if (data.catalogError) showToast(`⚠️ ${$t('plugins.catalogError')}`);
+                return;
+            }
+
+            if (data.type === 'skillsMarketplaceList') {
+                if (Array.isArray(data.skills)) skillsMarketplaceStore.set(data.skills);
+                skillsMarketplaceMetaStore.set({
+                    fromCache: Boolean(data.fromCache),
+                    error: data.error || null,
+                    loading: false
+                });
+                return;
+            }
+
+            if (data.type === 'skillMarketplaceInstallResult') {
+                if (data.success) showToast($t('marketplace.installDone', { name: data.identifier || '' }));
+                else showToast(`⚠️ ${$t('marketplace.installError', { name: data.identifier || '', error: data.output || '' })}`);
+                return;
+            }
+
+            if (data.type === 'connectorsList') {
+                if (Array.isArray(data.connectors)) connectorsListStore.set(data.connectors);
+                connectorsMetaStore.set({
+                    authRequired: Boolean(data.authRequired),
+                    error: data.error || null,
+                    loading: false
+                });
+                return;
+            }
+
+            if (data.type === 'connectorConnectUrl') {
+                connectorConnectingStore.set({ app: data.app || '', url: data.url || null });
+                return;
+            }
+
+            if (data.type === 'connectorActionResult') {
+                if (data.action === 'connect' || data.action === 'cancel') {
+                    connectorConnectingStore.set(null);
                 }
-                if (data.catalogError) {
-                    showToast(`⚠️ ${$t('plugins.catalogError')}`);
+                if (data.success) {
+                    showToast($t('connectors.actionDone', { app: data.app || '' }));
+                } else if (data.action !== 'cancel') {
+                    showToast(`⚠️ ${$t('connectors.actionError', { error: data.output || '' })}`);
                 }
                 return;
             }
 
             if (data.type === 'systemStatus') {
-                if (data.systemStatus) {
-                    systemStatusStore.set(data.systemStatus);
-                }
+                if (data.systemStatus) systemStatusStore.set(data.systemStatus);
                 return;
             }
 
             if (data.type === 'pluginActionResult') {
-                if (data.success) {
-                    showToast($t('plugins.actionDone', { name: data.name || '' }));
-                } else {
-                    showToast(`⚠️ ${$t('plugins.actionError', { error: data.output || '' })}`);
-                }
+                if (data.success) showToast($t('plugins.actionDone', { name: data.name || '' }));
+                else showToast(`⚠️ ${$t('plugins.actionError', { error: data.output || '' })}`);
                 return;
             }
 
@@ -271,9 +277,7 @@
             }
 
             if (data.type === 'skillOperationResult') {
-                if (!data.success && data.error) {
-                    showToast(`⚠️ ${data.error}`);
-                }
+                if (!data.success && data.error) showToast(`⚠️ ${data.error}`);
                 return;
             }
 
@@ -281,9 +285,7 @@
 
             if (data.agentActivity) {
                 $agentActivity = data.agentActivity;
-                if (data.agentActivity.state === 'idle') {
-                    $isStreaming = false;
-                }
+                if (data.agentActivity.state === 'idle') $isStreaming = false;
             }
             if (data.activeTab) $activeTab = data.activeTab;
             if (data.connected !== undefined) $isConnected = data.connected;
@@ -291,9 +293,7 @@
                 $messages = data.messages;
                 const lastMsg = data.messages[data.messages.length - 1];
                 if (lastMsg && (lastMsg.role === 'assistant' || lastMsg.role === 'tool' || lastMsg.displayKind === 'failed_turn')) {
-                    if (!$agentActivity || $agentActivity.state === 'idle') {
-                        $isStreaming = false;
-                    }
+                    if (!$agentActivity || $agentActivity.state === 'idle') $isStreaming = false;
                 }
             }
             if (data.sessionId !== undefined) $currentSessionId = data.sessionId;
@@ -309,27 +309,24 @@
             if (data.sessions !== undefined) $sessionsList = data.sessions;
             if (data.skills !== undefined) $skillsList = data.skills;
             if (data.plugins !== undefined) $pluginsListStore = data.plugins;
+            if (data.connectors !== undefined) $connectorsListStore = data.connectors;
             if (data.systemStatus !== undefined) $systemStatusStore = data.systemStatus;
             if (data.config) {
                 $autoApproveSetting = Boolean(data.config.autoApprove);
-                if (data.config.autoSyncOnStartup !== undefined) {
-                    $autoSyncOnStartupSetting = Boolean(data.config.autoSyncOnStartup);
-                }
-                if (data.config.language) {
-                    syncLocaleFromHost(data.config.language);
-                }
+                if (data.config.autoSyncOnStartup !== undefined) $autoSyncOnStartupSetting = Boolean(data.config.autoSyncOnStartup);
+                if (data.config.language) syncLocaleFromHost(data.config.language);
                 $cwdSetting = data.config.cwd;
                 if (data.config.version) $appVersion = data.config.version;
             }
         };
 
         window.addEventListener('message', handleMessage);
-
-        // Request cached config/data immediately (host decides first-activation blocking vs background capsule sync)
+        window.addEventListener('click', handleOutsideClick);
         postToHost({ type: 'getModelConfig' });
 
         return () => {
             window.removeEventListener('message', handleMessage);
+            window.removeEventListener('click', handleOutsideClick);
         };
     });
 
@@ -353,8 +350,46 @@
 </script>
 
 <div id="app-container" lang={$locale} dir={$direction}>
-    <!-- Top Floating HUD Capsule Navbar -->
+    <!-- Redesigned Compact HUD Navbar with Hover Navigation Drawer & Notification Bell -->
     <HudNavbar />
+
+    <!-- Lightweight Notification Tray Panel (replaces colliding toast spam) -->
+    {#if $isNotifTrayOpen}
+        <div id="notif-tray-panel" class="notif-tray-panel obsidian-card" role="region" aria-label={$t('notif.title')}>
+            <div class="notif-tray-header">
+                <span>🔔 {$t('notif.title')}</span>
+                {#if $notificationsStore.length > 0}
+                    <button type="button" class="notif-clear-btn" on:click={clearNotifications}>
+                        {$t('notif.clearAll')}
+                    </button>
+                {/if}
+            </div>
+            {#if $notificationsStore.length === 0}
+                <div class="notif-empty">{$t('notif.empty')}</div>
+            {:else}
+                <div class="notif-list">
+                    {#each $notificationsStore as item (item.id)}
+                        <div class="notif-item level-{item.level}">
+                            <span class="notif-msg bidi-plaintext" dir="auto">{item.message}</span>
+                            <button type="button" class="notif-dismiss-btn" aria-label={$t('notif.dismiss')} on:click={() => dismissNotification(item.id)}>✕</button>
+                        </div>
+                    {/each}
+                </div>
+            {/if}
+        </div>
+    {/if}
+
+    <!-- Stacked subtle notification toast stack (max 2 visible to avoid overlap) -->
+    {#if $notificationsStore.length > 0 && !$isNotifTrayOpen}
+        <div class="notif-toast-stack" aria-live="polite">
+            {#each $notificationsStore.slice(0, 2) as toast (toast.id)}
+                <div class="notif-toast-card level-{toast.level}">
+                    <span class="bidi-plaintext" dir="auto">{toast.message}</span>
+                    <button type="button" class="notif-dismiss-btn" aria-label={$t('notif.dismiss')} on:click={() => dismissNotification(toast.id)}>✕</button>
+                </div>
+            {/each}
+        </div>
+    {/if}
 
     <!-- Disconnected Alert Banner -->
     {#if !$isConnected && $activeTab === 'chat'}
@@ -418,12 +453,17 @@
         <PluginsPanel />
     </main>
 
-    <!-- Tab 5: Models & Settings Panel -->
+    <!-- Tab 5: Connectors Panel -->
+    <main id="tab-connectors" class="tab-panel {$activeTab === 'connectors' ? 'active' : ''}">
+        <ConnectorsPanel />
+    </main>
+
+    <!-- Tab 6: Models & Settings Panel -->
     <main id="tab-models" class="tab-panel {$activeTab === 'models' || $activeTab === 'settings' ? 'active' : ''}">
         <ModelsPanel />
     </main>
 
-    <!-- Confirmation Modal Overlay (UX Movement standard anatomy: header + close X / body / explicit footer) -->
+    <!-- Confirmation Modal Overlay -->
     {#if $modalStore.open}
         <div class="modal-overlay" on:click|self={closeModal} role="presentation">
             <div class="modal-card obsidian-card" role="dialog" aria-modal="true" aria-label={$modalStore.title}>
@@ -459,14 +499,7 @@
         </div>
     {/if}
 
-    <!-- Floating Toast Notification -->
-    {#if $toastStore}
-        <div class="toast-notification bidi-plaintext" dir="auto">
-            {$toastStore}
-        </div>
-    {/if}
-
-    <!-- Blocking Modal STRICTLY for First-Ever Activation after Install/Enable -->
+    <!-- Blocking Modal STRICTLY for First-Ever Activation -->
     {#if $catalogSyncStore.syncing && $catalogSyncStore.blocking}
         <div class="sync-updating-overlay" role="dialog" aria-modal="true" aria-label={$t('sync.updatingTitle')}>
             <div class="sync-updating-card obsidian-card">

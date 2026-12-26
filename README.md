@@ -1,11 +1,11 @@
 # Hermes Agent VS Code Extension
 
-[![Version](https://img.shields.io/badge/version-1.0.5-gold.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-1.0.6-gold.svg)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.txt)
 [![Protocol](https://img.shields.io/badge/Protocol-ACP%20v1%20(JSON--RPC%202.0)-emerald.svg)](https://agentclientprotocol.com/)
 [![Frontend](https://img.shields.io/badge/Frontend-Svelte%204-ff3e00.svg)](https://svelte.dev/)
 [![Language](https://img.shields.io/badge/Language-TypeScript%205-3178c6.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/Tests-42%20Passed-brightgreen.svg)](test/)
+[![Tests](https://img.shields.io/badge/Tests-65%20Passed-brightgreen.svg)](test/)
 
 The official Visual Studio Code extension for [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research — the self-improving AI coding agent featuring persistent memory, autonomous skill synthesis, and multi-platform messaging gateway.
 
