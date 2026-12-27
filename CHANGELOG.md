@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-27
+
+### Fixed
+- **CRITICAL — Invisible Quick Action Dock (`+`) & Floating Menus (`backdrop-filter` Containing-Block Fix):** Added a `portal` Svelte action in `floatingPosition.ts` that mounts `#capsule-action-dock`, `#hud-nav-drawer`, `#telemetry-hud-window`, and `.cwd-dropdown-menu` directly onto `#app-container` (outside blurred `.command-capsule` and `#dashboard-navbar` ancestors) so `position: fixed` coordinates are always viewport-relative and never clipped off-screen. Also added a hover-to-click debounce guard so clicking `+` or `Chat ▾` right after hover never instantly closes the menu.
+- **Alert Banners & Non-Chat Tabs Never Clip Behind Floating Navbar:** Moved `#cli-disconnected-banner` (red disconnected alert) and `.context-alert-banner` inside `#top-overlay-stack`, synced reactive `panelTopPad` for all secondary tabs (`Sessions`, `Skills`, `Plugins`, `Connectors`, `MCP`, `Models`), and synced dynamic `top` offset on `#notif-tray-panel` and `.notif-toast-stack`.
+- **Tasks & Activity Strip Polish:** Fixed the mismatched background seam between the header arrow (`▴`) and the `📌` Pin button by unifying `.tasks-header-row:hover` and making `.pin-btn` flush inside the row. Added descriptive tool labels (`command` / `path` / `url` / `query`) so `Tools` no longer shows duplicate bare `terminal` rows, and refined drawer padding/scroll bounds.
+- **Glass Opacity & Composer Pill Readability:** Increased frosted overlay opacity (`#command-capsule` `92%`/`95%`, `#dashboard-navbar` `86%`, `.tasks-strip` `90%`/`96%`) so scrolling text/Thinking blocks never bleed unreadably through the prompt input; removed the `max-width: 85px` truncation cutting off the context pill (`28.3k / 1M (2...`); normalized model/reasoning pills to neutral `chrome-pill` borders.
+
 ## [1.2.0] - 2026-12-27
 
 ### Added

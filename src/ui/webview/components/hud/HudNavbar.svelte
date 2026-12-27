@@ -15,7 +15,7 @@
     } from '../../state/uiStore';
     import { sessionsList } from '../../state/sessionStore';
     import { skillsList } from '../../state/skillStore';
-    import { attachFloatingPositioner } from '../../utils/floatingPosition';
+    import { attachFloatingPositioner, portal } from '../../utils/floatingPosition';
     import { tStore as t } from '../../i18n';
 
     let thinkingSeconds = 0;
@@ -58,6 +58,18 @@
         thinkingInterval = null;
     }
 
+    function handleOutsideClick(e) {
+        if (isNavDrawerOpen && !e.target.closest('#hud-nav-drawer') && !e.target.closest('.hud-nav-drawer-wrap')) {
+            isNavDrawerOpen = false;
+        }
+    }
+
+    import { onMount } from 'svelte';
+    onMount(() => {
+        window.addEventListener('click', handleOutsideClick);
+        return () => window.removeEventListener('click', handleOutsideClick);
+    });
+
     onDestroy(() => {
         if (thinkingInterval) clearInterval(thinkingInterval);
         if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
@@ -82,22 +94,30 @@
         }
     }
 
+    let drawerOpenedByHoverAt = 0;
+
     function openDrawer() {
         if (hoverCloseTimer) {
             clearTimeout(hoverCloseTimer);
             hoverCloseTimer = null;
         }
-        isNavDrawerOpen = true;
+        if (!isNavDrawerOpen) {
+            drawerOpenedByHoverAt = Date.now();
+            isNavDrawerOpen = true;
+        }
     }
 
     function scheduleCloseDrawer() {
         if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
         hoverCloseTimer = setTimeout(() => {
             isNavDrawerOpen = false;
-        }, 180);
+        }, 220);
     }
 
     function toggleDrawer() {
+        if (isNavDrawerOpen && Date.now() - drawerOpenedByHoverAt < 280) {
+            return;
+        }
         isNavDrawerOpen = !isNavDrawerOpen;
     }
 
@@ -256,6 +276,7 @@
             {#if isNavDrawerOpen}
                 <div
                     id="hud-nav-drawer"
+                    use:portal
                     bind:this={navDrawerEl}
                     class="hud-nav-drawer"
                     role="menu"
@@ -266,7 +287,7 @@
                 >
                     <div class="hud-drawer-header">
                         <span>{$t('hud.menuTitle')}</span>
-                        <span class="drawer-version-tag" dir="ltr">v1.2.0</span>
+                        <span class="drawer-version-tag" dir="ltr">v1.2.1</span>
                     </div>
                     <div class="hud-drawer-grid">
                         {#each navItems as item, idx (item.id)}

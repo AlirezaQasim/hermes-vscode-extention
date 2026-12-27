@@ -67,24 +67,39 @@
     let headerWrapEl;
     let tasksStripComp;
     let composerDockEl;
-    let timelineTopPad = 68;
+    let timelineTopPad = 76;
     let timelineBottomPad = 128;
+    let panelTopPad = 64;
+    let notifTopOffset = 60;
 
     function syncOverlayPadding() {
         const hdrH = headerWrapEl ? headerWrapEl.offsetHeight : 50;
+        panelTopPad = Math.max(60, hdrH + 16);
+        notifTopOffset = Math.max(58, hdrH + 14);
+
         const dockVisible = $activeTab === 'chat' && tasksStripComp;
         const collapsedH = dockVisible && typeof tasksStripComp.getCollapsedHeight === 'function'
             ? tasksStripComp.getCollapsedHeight()
             : 0;
+        const tasksExpandedH = dockVisible && tasksStripComp && typeof tasksStripComp.getTotalHeight === 'function'
+            ? tasksStripComp.getTotalHeight()
+            : collapsedH;
         const fullTopH = topStackEl ? topStackEl.offsetHeight : hdrH;
-        const topUsed = $tasksPinnedStore && $tasksDrawerOpenStore && dockVisible
-            ? fullTopH
-            : hdrH + (collapsedH > 0 ? collapsedH + 6 : 0);
-        timelineTopPad = Math.max(58, topUsed + 16);
-        timelineBottomPad = Math.max(108, (composerDockEl ? composerDockEl.offsetHeight : 96) + 16);
+
+        let topUsed;
+        if ($tasksPinnedStore && $tasksDrawerOpenStore && dockVisible) {
+            topUsed = fullTopH;
+        } else if (tasksExpandedH > collapsedH && fullTopH > 0) {
+            // Subtract only the unpinned expanded drawer body height so banners & header ALWAYS reserve space!
+            topUsed = Math.max(hdrH, fullTopH - Math.max(0, tasksExpandedH - collapsedH));
+        } else {
+            topUsed = fullTopH;
+        }
+        timelineTopPad = Math.max(64, topUsed + 16);
+        timelineBottomPad = Math.max(112, (composerDockEl ? composerDockEl.offsetHeight : 96) + 16);
     }
 
-    $: if ($activeTab || $tasksPinnedStore !== undefined || $tasksDrawerOpenStore !== undefined) {
+    $: if ($activeTab || $tasksPinnedStore !== undefined || $tasksDrawerOpenStore !== undefined || $isConnected !== undefined || $tokenUsage !== undefined) {
         if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(syncOverlayPadding);
     }
 
@@ -414,11 +429,45 @@
 </script>
 
 <div id="app-container" class="hermes-app-container" lang={$locale} dir={$direction}>
-    <!-- Floating Glass Top Stack (Header + Sticky 1-line Tasks & Activity Strip on Chat tab) -->
+    <!-- Floating Glass Top Stack (Header + Alert Banners + Sticky Tasks Strip — nothing ever hides under navbar!) -->
     <div id="top-overlay-stack" class="top-overlay-stack" bind:this={topStackEl}>
         <div bind:this={headerWrapEl} class="top-header-wrap">
             <HudNavbar />
         </div>
+
+        {#if !$isConnected && $activeTab === 'chat'}
+            <div id="cli-disconnected-banner" class="cli-alert-banner top-stack-banner">
+                <div class="alert-content">
+                    <div class="alert-info">
+                        <h4 class="alert-title">{$t('banner.title')}</h4>
+                        <p class="alert-desc">{$t('banner.desc')}</p>
+                    </div>
+                    <div class="alert-actions">
+                        <code class="alert-code" dir="ltr">hermes setup</code>
+                        <button type="button" class="btn-banner-action" on:click={handleRunSetup}>
+                            {$t('banner.action')}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        {/if}
+
+        {#if $tokenUsage && $tokenUsage.percentUsed >= 75 && $activeTab === 'chat'}
+            <div class="context-alert-banner top-stack-banner {$tokenUsage.percentUsed >= 85 ? 'critical' : 'warning'}">
+                <div class="alert-content">
+                    <span>{$tokenUsage.percentUsed >= 85 ? '🚨' : '⚠️'}</span>
+                    <span>
+                        {$t('banner.contextOverflowTitle')}:
+                        <strong dir="ltr">{$tokenUsage.percentUsed}%</strong>
+                        ({$t('banner.contextOverflowDesc')})
+                    </span>
+                </div>
+                <button type="button" class="btn-compress-action" on:click={handleCompressFromBanner}>
+                    🗜️ {$t('banner.compressAction')}
+                </button>
+            </div>
+        {/if}
+
         {#if $activeTab === 'chat'}
             <div class="top-tasks-wrap">
                 <TasksActivityStrip
@@ -430,9 +479,15 @@
         {/if}
     </div>
 
-    <!-- Lightweight Notification Tray Panel (replaces colliding toast spam) -->
+    <!-- Lightweight Notification Tray Panel (positioned strictly below floating navbar) -->
     {#if $isNotifTrayOpen}
-        <div id="notif-tray-panel" class="notif-tray-panel obsidian-card" role="region" aria-label={$t('notif.title')}>
+        <div
+            id="notif-tray-panel"
+            class="notif-tray-panel obsidian-card"
+            style="top: {notifTopOffset}px;"
+            role="region"
+            aria-label={$t('notif.title')}
+        >
             <div class="notif-tray-header">
                 <span>🔔 {$t('notif.title')}</span>
                 {#if $notificationsStore.length > 0}
@@ -456,50 +511,15 @@
         </div>
     {/if}
 
-    <!-- Stacked subtle notification toast stack (max 2 visible to avoid overlap) -->
+    <!-- Stacked subtle notification toast stack (max 2 visible, strictly below floating navbar) -->
     {#if $notificationsStore.length > 0 && !$isNotifTrayOpen}
-        <div class="notif-toast-stack" aria-live="polite">
+        <div class="notif-toast-stack" style="top: {notifTopOffset}px;" aria-live="polite">
             {#each $notificationsStore.slice(0, 2) as toast (toast.id)}
                 <div class="notif-toast-card level-{toast.level}">
                     <span class="bidi-plaintext" dir="auto">{toast.message}</span>
                     <button type="button" class="notif-dismiss-btn" aria-label={$t('notif.dismiss')} on:click={() => dismissNotification(toast.id)}>✕</button>
                 </div>
             {/each}
-        </div>
-    {/if}
-
-    <!-- Disconnected Alert Banner -->
-    {#if !$isConnected && $activeTab === 'chat'}
-        <div id="cli-disconnected-banner" class="cli-alert-banner">
-            <div class="alert-content">
-                <div class="alert-info">
-                    <h4 class="alert-title">{$t('banner.title')}</h4>
-                    <p class="alert-desc">{$t('banner.desc')}</p>
-                </div>
-                <div class="alert-actions">
-                    <code class="alert-code" dir="ltr">hermes setup</code>
-                    <button type="button" class="btn-banner-action" on:click={handleRunSetup}>
-                        {$t('banner.action')}
-                    </button>
-                </div>
-            </div>
-        </div>
-    {/if}
-
-    <!-- Context Overflow Alert Banner -->
-    {#if $tokenUsage && $tokenUsage.percentUsed >= 75 && $activeTab === 'chat'}
-        <div class="context-alert-banner {$tokenUsage.percentUsed >= 85 ? 'critical' : 'warning'}">
-            <div class="alert-content">
-                <span>{$tokenUsage.percentUsed >= 85 ? '🚨' : '⚠️'}</span>
-                <span>
-                    {$t('banner.contextOverflowTitle')}:
-                    <strong dir="ltr">{$tokenUsage.percentUsed}%</strong>
-                    ({$t('banner.contextOverflowDesc')})
-                </span>
-            </div>
-            <button type="button" class="btn-compress-action" on:click={handleCompressFromBanner}>
-                🗜️ {$t('banner.compressAction')}
-            </button>
         </div>
     {/if}
 
@@ -522,32 +542,32 @@
     </main>
 
     <!-- Tab 2: Sessions Panel -->
-    <main id="tab-sessions" class="tab-panel tab-panel-padded {$activeTab === 'sessions' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
+    <main id="tab-sessions" class="tab-panel tab-panel-padded {$activeTab === 'sessions' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
         <SessionsPanel />
     </main>
 
     <!-- Tab 3: Skills Panel -->
-    <main id="tab-skills" class="tab-panel tab-panel-padded {$activeTab === 'skills' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
+    <main id="tab-skills" class="tab-panel tab-panel-padded {$activeTab === 'skills' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
         <SkillsPanel />
     </main>
 
     <!-- Tab 4: Plugins Panel -->
-    <main id="tab-plugins" class="tab-panel tab-panel-padded {$activeTab === 'plugins' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
+    <main id="tab-plugins" class="tab-panel tab-panel-padded {$activeTab === 'plugins' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
         <PluginsPanel />
     </main>
 
     <!-- Tab 5: Connectors Panel -->
-    <main id="tab-connectors" class="tab-panel tab-panel-padded {$activeTab === 'connectors' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
+    <main id="tab-connectors" class="tab-panel tab-panel-padded {$activeTab === 'connectors' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
         <ConnectorsPanel />
     </main>
 
     <!-- Tab 6: MCP Servers Panel -->
-    <main id="tab-mcp" class="tab-panel tab-panel-padded {$activeTab === 'mcp' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
+    <main id="tab-mcp" class="tab-panel tab-panel-padded {$activeTab === 'mcp' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
         <McpPanel />
     </main>
 
     <!-- Tab 7: Models & Settings Panel -->
-    <main id="tab-models" class="tab-panel tab-panel-padded {$activeTab === 'models' || $activeTab === 'settings' ? 'active' : ''}" style="padding-top: {Math.max(58, (headerWrapEl?.offsetHeight || 50) + 12)}px;">
+    <main id="tab-models" class="tab-panel tab-panel-padded {$activeTab === 'models' || $activeTab === 'settings' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
         <ModelsPanel />
     </main>
 

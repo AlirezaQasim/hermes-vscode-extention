@@ -1,6 +1,6 @@
 # Hermes Agent VS Code Extension
 
-[![Version](https://img.shields.io/badge/version-1.2.0-gold.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-1.2.1-gold.svg)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.txt)
 [![Protocol](https://img.shields.io/badge/Protocol-ACP%20v1%20(JSON--RPC%202.0)-emerald.svg)](https://agentclientprotocol.com/)
 [![Frontend](https://img.shields.io/badge/Frontend-Svelte%204-ff3e00.svg)](https://svelte.dev/)
@@ -42,7 +42,7 @@ This project is built in adherence to modern open-source software engineering st
 
 | Extension Version | Hermes Agent Core | Protocol | Tests |
 | :--- | :--- | :--- | :--- |
-| **`v1.2.0`** | `v1.1.1+` (tested on `v1.1.1+670`, `config_version: 61`) | ACP v1 (JSON-RPC 2.0) | `12/12` suites (`77/77` passed) |
+| **`v1.2.1`** | `v1.1.1+` (tested on `v1.1.1+670`, `config_version: 61`) | ACP v1 (JSON-RPC 2.0) | `12/12` suites (`77/77` passed) |
 | `v1.0.6` | `v1.1.0+` | ACP v1 (JSON-RPC 2.0) | `11/11` suites (`65/65` passed) |
 
 ---
@@ -63,9 +63,9 @@ This project is built in adherence to modern open-source software engineering st
 3. **VS Code** 1.85.0 or later.
 
 ### Installation (VSIX)
-Download `hermes-vscode-1.2.0.vsix` and install it:
+Download `hermes-vscode-1.2.1.vsix` and install it:
 ```bash
-code --install-extension hermes-vscode-1.2.0.vsix --force
+code --install-extension hermes-vscode-1.2.1.vsix --force
 ```
 *(Or in VS Code: Extensions view `Ctrl+Shift+X` → `...` menu → **Install from VSIX...**)*
 

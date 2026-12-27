@@ -19,7 +19,7 @@
     } from '../../state/chatStore';
     import { modelConfigStore, selectedReasoningEffort } from '../../state/modelStore';
     import { activeTab, isConnected, postToHost, showToast, voiceTranscriptStore, goalModeStore, isSketchOpenStore, openModal } from '../../state/uiStore';
-    import { attachFloatingPositioner } from '../../utils/floatingPosition';
+    import { attachFloatingPositioner, portal } from '../../utils/floatingPosition';
     import { tStore as t } from '../../i18n';
     import CommandPalette from './CommandPalette.svelte';
 
@@ -131,7 +131,7 @@
             if (!e.target.closest('#capsule-context-pill') && !e.target.closest('#telemetry-hud-window')) {
                 isTelemetryHudOpen = false;
             }
-            if (!e.target.closest('.capsule-dock-wrap')) {
+            if (!e.target.closest('.capsule-dock-wrap') && !e.target.closest('#capsule-action-dock')) {
                 isActionDockOpen = false;
             }
             if (!e.target.closest('#mention-popup') && !e.target.closest('#prompt-input')) {
@@ -187,22 +187,30 @@
         }
     }
 
+    let dockOpenedByHoverAt = 0;
+
     function openActionDock() {
         if (dockCloseTimer) {
             clearTimeout(dockCloseTimer);
             dockCloseTimer = null;
         }
-        isActionDockOpen = true;
+        if (!isActionDockOpen) {
+            dockOpenedByHoverAt = Date.now();
+            isActionDockOpen = true;
+        }
     }
 
     function scheduleCloseActionDock() {
         if (dockCloseTimer) clearTimeout(dockCloseTimer);
         dockCloseTimer = setTimeout(() => {
             isActionDockOpen = false;
-        }, 200);
+        }, 220);
     }
 
     function toggleActionDock() {
+        if (isActionDockOpen && Date.now() - dockOpenedByHoverAt < 280) {
+            return;
+        }
         isActionDockOpen = !isActionDockOpen;
     }
 
@@ -499,6 +507,7 @@
     {#if isTelemetryHudOpen}
         <div
             id="telemetry-hud-window"
+            use:portal
             bind:this={telemetryMenuEl}
             class="telemetry-hud-window"
             role="dialog"
@@ -676,7 +685,7 @@
                 <!-- Model Switcher Pill -->
                 <button 
                     type="button" 
-                    class="capsule-model-pill" 
+                    class="capsule-model-pill chrome-pill" 
                     id="capsule-model-pill" 
                     title={$t('composer.selectModel')}
                     on:click={openModelPicker}
@@ -689,7 +698,7 @@
                 <!-- Reasoning Effort Pill -->
                 <button 
                     type="button" 
-                    class="capsule-model-pill capsule-reasoning-pill" 
+                    class="capsule-model-pill chrome-pill capsule-reasoning-pill" 
                     id="capsule-reasoning-pill" 
                     title={$t('composer.reasoningTitle', { effort: $selectedReasoningEffort || 'high' })}
                     on:click={openModelPicker}
@@ -708,12 +717,12 @@
                     on:click|stopPropagation={toggleTelemetryHud}
                 >
                     <span class="model-pill-icon">{contextIcon}</span>
-                    <span class="model-pill-name" dir="ltr">
-                        {formatTokens(contextTotal)} / {formatTokens(contextMax)} ({contextPercent}%)
+                    <span class="model-pill-name context-pill-text" dir="ltr">
+                        {formatTokens(contextTotal)}/{formatTokens(contextMax)} ({contextPercent}%)
                         {#if reqLimit !== null && reqLimit !== undefined}
-                            · 📊 {reqUsed ?? 0}/{reqLimit}
+                            · {reqUsed ?? 0}/{reqLimit}
                         {:else if sessionCalls > 0 || todayCalls > 0}
-                            · 📊 {sessionCalls} {$t('hud.reqsShort')}
+                            · {sessionCalls} {$t('hud.reqsShort')}
                         {/if}
                     </span>
                 </button>
@@ -742,7 +751,7 @@
                     </button>
 
                     {#if isCwdDropdownOpen}
-                        <div bind:this={cwdMenuEl} class="cwd-dropdown-menu" role="menu" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
+                        <div use:portal bind:this={cwdMenuEl} class="cwd-dropdown-menu" role="menu" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
                             {#if $projectFoldersStore.length === 0}
                                 <div style="padding: 8px 10px; font-size: 11px; color: var(--hermes-text-muted);">
                                     {$t('composer.loadingFolders')}
@@ -791,6 +800,7 @@
                     {#if isActionDockOpen}
                         <div
                             id="capsule-action-dock"
+                            use:portal
                             bind:this={actionDockEl}
                             class="capsule-action-dock"
                             role="menu"

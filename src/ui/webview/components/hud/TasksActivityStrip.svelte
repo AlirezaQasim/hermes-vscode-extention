@@ -83,6 +83,38 @@
         return headerRowEl ? headerRowEl.offsetHeight : 0;
     }
 
+    export function getTotalHeight() {
+        return dockEl ? dockEl.offsetHeight : 0;
+    }
+
+    function formatToolLabel(tc) {
+        const name = tc?.title || tc?.name || 'tool';
+        const args = tc?.args || tc?.arguments;
+        if (!args) return name;
+        let detail = '';
+        if (typeof args === 'string') {
+            detail = args;
+        } else if (typeof args === 'object') {
+            detail = String(
+                args.command ||
+                args.cmd ||
+                args.file_path ||
+                args.path ||
+                args.target ||
+                args.url ||
+                args.query ||
+                args.pattern ||
+                args.skill_name ||
+                args.name ||
+                ''
+            );
+        }
+        detail = detail.replace(/\s+/g, ' ').trim();
+        if (!detail || detail === name) return name;
+        const short = detail.length > 52 ? detail.slice(0, 50) + '…' : detail;
+        return `${name}: ${short}`;
+    }
+
     onMount(() => {
         window.addEventListener('click', handleOutsideClick);
         window.addEventListener('keydown', handleKeydown);
@@ -128,7 +160,7 @@
                 <button
                     type="button"
                     id="tasks-pin-btn"
-                    class="pin-btn chrome-pill"
+                    class="pin-btn"
                     aria-pressed={$tasksPinnedStore}
                     title={$t('tasks.pinTitle')}
                     on:click={togglePin}
@@ -189,7 +221,7 @@
                         {:else}
                             {#each allTools as tc (tc.id)}
                                 <div class="tasks-tool-row">
-                                    <span class="tasks-row-label" dir="ltr">{tc.title || tc.name}</span>
+                                    <span class="tasks-row-label" dir="ltr" title={formatToolLabel(tc)}>{formatToolLabel(tc)}</span>
                                     <span class="status-badge badge-{tc.status === 'running' ? 'running' : tc.status === 'error' ? 'error' : 'done'}">
                                         {tc.status === 'running' ? $t('tasks.running') : tc.status === 'error' ? $t('tasks.error') : $t('tasks.done')}
                                     </span>

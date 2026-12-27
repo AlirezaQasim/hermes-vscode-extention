@@ -150,6 +150,28 @@ export function positionFloatingElement(
 }
 
 /**
+ * Svelte action that mounts a floating menu directly onto `#app-container`
+ * (or `document.body`) so ancestor `backdrop-filter` / `transform` / `overflow`
+ * never traps its `position: fixed` containing block or clips it off-screen.
+ */
+export function portal(node: HTMLElement, targetSelector = '#app-container'): { destroy: () => void } {
+    if (typeof document === 'undefined') {
+        return { destroy: () => {} };
+    }
+    const target = (document.querySelector(targetSelector) as HTMLElement | null) || document.body;
+    if (target && node.parentNode !== target) {
+        target.appendChild(node);
+    }
+    return {
+        destroy() {
+            if (node.parentNode) {
+                node.parentNode.removeChild(node);
+            }
+        }
+    };
+}
+
+/**
  * Keeps a floating panel clamped across window resizes and anchor/container size changes.
  */
 export function attachFloatingPositioner(
@@ -158,8 +180,12 @@ export function attachFloatingPositioner(
     options: FloatingPositionOptions = {}
 ): () => void {
     const update = () => positionFloatingElement(panel, anchor, options);
+    // Ensure panel lives outside any blurred/transformed containing block before measuring
     update();
-    const raf = typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame(update) : null;
+    const raf1 = typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame(() => {
+        update();
+        if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(update);
+    }) : null;
     window.addEventListener('resize', update);
 
     let ro: ResizeObserver | null = null;
@@ -172,7 +198,7 @@ export function attachFloatingPositioner(
     }
 
     return () => {
-        if (raf !== null && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(raf);
+        if (raf1 !== null && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(raf1);
         window.removeEventListener('resize', update);
         if (ro) ro.disconnect();
     };

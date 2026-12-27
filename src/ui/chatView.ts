@@ -1365,7 +1365,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 autoSyncOnStartup: wsCfg.get<boolean>('autoSyncOnStartup', true),
                 language: cfgLang === 'fa' ? 'fa' : 'en',
                 cwd: this.getCurrentCwd(),
-                version: this.context.extension?.packageJSON?.version || '1.2.0'
+                version: this.context.extension?.packageJSON?.version || '1.2.1'
             }
         });
     }
