@@ -1,8 +1,9 @@
 <script>
     import { sessionsList, sessionFilter, sessionSearch, loadSession, toggleArchiveSession, deleteSession } from '../../state/sessionStore';
     import { startNewSession } from '../../state/chatStore';
-    import { activeTab, openModal, postToHost, showToast } from '../../state/uiStore';
+    import { activeTab, openModal, postToHost, remoteControlStore, showToast } from '../../state/uiStore';
     import { tStore as t } from '../../i18n';
+    import Icon from '../common/Icon.svelte';
 
     $: filteredSessions = $sessionsList.filter((s) => {
         // Tab filter
@@ -53,6 +54,13 @@
                 deleteSession(session.id);
             }
         });
+    }
+
+    function handleHandoff(session) {
+        const plat = $remoteControlStore?.settings?.defaultPlatform
+            || $remoteControlStore?.platforms?.find((p) => p.configured && p.hasHomeChannel)?.id
+            || '';
+        postToHost({ type: 'handoffSession', sessionId: session.id, platform: plat });
     }
 
     function formatRelativeDate(timestamp) {
@@ -152,6 +160,24 @@
                         <span class="chip-tag chip-count">
                             💬 {session.messageCount || 0} {$t('sessions.messagesCount')}
                         </span>
+                        {#if session.errorToolCount > 0}
+                            <span class="chip-tag chip-error tabular">
+                                {session.errorToolCount} {$t('sessions.errorsCount')}
+                            </span>
+                        {/if}
+                        {#if session.interruptedToolCount > 0}
+                            <span class="chip-tag chip-warn tabular">
+                                {session.interruptedToolCount} {$t('sessions.interruptedCount')}
+                            </span>
+                        {/if}
+                        {#if session.handoffPlatform}
+                            <span class="chip-tag chip-handoff" dir="ltr">
+                                ⇄ {session.handoffPlatform}{session.handoffState ? ` · ${session.handoffState}` : ''}
+                            </span>
+                        {/if}
+                        {#if session.endReason}
+                            <span class="chip-tag chip-count" dir="ltr">{session.endReason}</span>
+                        {/if}
                         {#if session.archived}
                             <span class="chip-tag chip-archived-badge">📦 {$t('sessions.filter.archived')}</span>
                         {/if}
@@ -164,9 +190,19 @@
                                 class="btn-card-action btn-resume-session" 
                                 on:click={() => loadSession(session.id)}
                             >
-                                <span class="btn-action-icon">▶</span>
+                                <Icon name="play" size={11} />
                                 <span>{$t('sessions.resume')}</span>
                             </button>
+                            {#if $remoteControlStore?.settings?.handoffEnabled}
+                                <button
+                                    type="button"
+                                    class="btn-card-action btn-use-skill"
+                                    on:click={() => handleHandoff(session)}
+                                >
+                                    <Icon name="send" size={11} />
+                                    <span>{$t('sessions.handoffBtn')}</span>
+                                </button>
+                            {/if}
                             <button 
                                 type="button" 
                                 class="btn-card-action btn-archive-session" 

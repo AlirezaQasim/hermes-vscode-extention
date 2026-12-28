@@ -7,10 +7,13 @@
         postToHost,
         showToast,
         tasksDrawerOpenStore,
-        tasksPinnedStore
+        tasksPinnedStore,
+        jumpToToolIdStore,
+        goalSettingsStore
     } from '../../state/uiStore';
     import { modelConfigStore } from '../../state/modelStore';
     import { tStore as t } from '../../i18n';
+    import Icon from '../common/Icon.svelte';
 
     export let topPadding = 68;
     export let bottomPadding = 120;
@@ -157,6 +160,14 @@
         return false;
     }
 
+    function isGatewayNotice(msg) {
+        if (!msg || typeof msg.content !== 'string') return false;
+        return (
+            msg.content.includes('[INTERNAL NOTIFICATION') ||
+            msg.content.includes('[IMPORTANT: Background process')
+        );
+    }
+
     function isToolMessage(msg) {
         if (msg.role === 'tool') return true;
         if (typeof msg.content === 'string') {
@@ -215,11 +226,84 @@
             .join('\n');
     }
 
+    function formatStepMeta(raw) {
+        if (!raw) return '';
+        if (typeof raw === 'string') {
+            const trimmed = raw.trim();
+            if (!trimmed || /^\{\s*"locations"\s*:\s*\[\s*\]\s*\}$/.test(trimmed)) return '';
+            return trimmed;
+        }
+        if (typeof raw === 'object') {
+            const cleaned = {};
+            for (const [k, v] of Object.entries(raw)) {
+                if (k === 'locations' && Array.isArray(v) && v.length === 0) continue;
+                if (v === undefined || v === null || v === '') continue;
+                cleaned[k] = v;
+            }
+            if (Object.keys(cleaned).length === 0) return '';
+            try { return JSON.stringify(cleaned); } catch { return ''; }
+        }
+        return String(raw);
+    }
+
+    function parseTodoCall(tc) {
+        const name = String(tc?.name || tc?.title || '').toLowerCase();
+        const raw = tc?.arguments || tc?.args;
+        if (!name.includes('todo') && !(raw && typeof raw === 'object' && Array.isArray(raw.todos))) return null;
+        let obj = raw;
+        if (typeof raw === 'string') {
+            try { obj = JSON.parse(raw); } catch { return null; }
+        }
+        const list = Array.isArray(obj) ? obj : Array.isArray(obj?.todos) ? obj.todos : Array.isArray(obj?.entries) ? obj.entries : null;
+        if (!list || list.length === 0) return null;
+        return list.map((it, idx) => ({
+            id: String(it?.id || `t${idx}`),
+            label: String(it?.content || it?.title || it?.label || it?.text || '').trim(),
+            status: String(it?.status || 'pending').toLowerCase()
+        })).filter((it) => it.label);
+    }
+
+    $: consecutiveFailures = (() => {
+        let count = 0;
+        const lastAssistant = [...$messages].reverse().find((m) => m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0);
+        if (!lastAssistant) return 0;
+        const calls = lastAssistant.toolCalls || [];
+        for (let i = calls.length - 1; i >= 0; i--) {
+            const tc = calls[i];
+            const res = typeof tc?.result === 'string' ? tc.result : '';
+            const isFail = tc?.status === 'error' || tc?.status === 'failed' || /exit_code\D+124|timed out/i.test(res);
+            if (isFail) count++;
+            else if (tc?.status === 'done') break;
+        }
+        return count;
+    })();
+
+    $: showCircuitBreaker = Boolean(
+        $goalSettingsStore?.circuitBreakerEnabled &&
+        consecutiveFailures >= ($goalSettingsStore?.circuitBreakerFailures || 3)
+    );
+
+    $: if ($jumpToToolIdStore && timelineContainer) {
+        const targetId = $jumpToToolIdStore;
+        requestAnimationFrame(() => {
+            const el = timelineContainer?.querySelector(`[data-tool-id="${targetId}"]`);
+            if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                el.classList.remove('tool-highlight');
+                void el.offsetWidth;
+                el.classList.add('tool-highlight');
+            }
+            jumpToToolIdStore.set(null);
+        });
+    }
+
     function setupCodeBlocks() {
         if (!timelineContainer) return;
         if (typeof hljs !== 'undefined') {
             timelineContainer.querySelectorAll('pre code').forEach(block => {
-                if (!block.dataset.highlighted) {
+                if (!block.dataset.highlighted && !block.closest('.thinking-streaming')) {
+                    const txt = (block.textContent || '').trim();
+                    if (!txt) return;
                     try { hljs.highlightElement(block); } catch (e) {}
                 }
             });
@@ -229,7 +313,10 @@
         const copyTitle = $t('chat.copyTitle');
         timelineContainer.querySelectorAll('pre').forEach(pre => {
             if (pre.closest('.code-block-wrapper') || pre.classList.contains('tool-result-pre')) return;
+            if (pre.closest('.thinking-streaming')) return;
             const code = pre.querySelector('code');
+            const rawText = (code ? code.textContent : pre.textContent) || '';
+            if (!rawText.trim()) return;
             let lang = 'code';
             if (code) {
                 const langClass = Array.from(code.classList).find(c => c.startsWith('language-'));
@@ -292,16 +379,20 @@
 >
     {#each $messages as msg (msg.id)}
         {#if msg.displayKind === 'edit_approval' && msg.permission}
+            {@const isCommandApproval = Boolean(msg.permission.command) && !msg.permission.diffText}
+            {@const isRiskyRoot = /delete in root|\/(?:usr|etc|bin|sbin|boot|root|lib)\b/i.test(`${msg.permission.title || ''} ${msg.permission.command || ''}`)}
             <div class="message role-edit-approval bubble-in" data-id={msg.id}>
-                <div class="edit-approval-card">
+                <div class="edit-approval-card {msg.permission.decision === 'pending' || !msg.permission.decision ? (isRiskyRoot ? 'is-danger' : 'is-pending') : 'is-resolved'}">
                     <div class="edit-approval-header">
                         <span class="edit-approval-title">
-                            <span class="edit-approval-glyph">⚚</span>
+                            <span class="edit-approval-glyph"><Icon name={isRiskyRoot ? 'alert' : 'shield'} size={14} /></span>
                             <bdi>{msg.permission.targetPath || msg.permission.title}</bdi>
                         </span>
-                        <span class="status-badge badge-{msg.permission.decision === 'denied' ? 'error' : msg.permission.decision === 'approved' || msg.permission.decision === 'session' ? 'done' : 'warn'}">
+                        <span class="status-badge badge-{msg.permission.decision === 'denied' ? 'error' : msg.permission.decision === 'cancelled' ? 'neutral' : msg.permission.decision === 'approved' || msg.permission.decision === 'session' ? 'done' : 'warn'}">
                             {msg.permission.decision === 'denied'
                                 ? $t('approval.denied')
+                                : msg.permission.decision === 'cancelled'
+                                ? $t('approval.cancelled')
                                 : msg.permission.decision === 'session'
                                 ? $t('approval.allowedSession')
                                 : msg.permission.decision === 'approved'
@@ -323,11 +414,24 @@
                             <button type="button" class="approval-btn chrome-pill" on:click={() => sendPermissionDecision(msg.permission.requestId, 'allow_session')}>
                                 {$t('approval.allowSession')}
                             </button>
-                            <button type="button" class="approval-btn accent-gold-btn" on:click={() => sendPermissionDecision(msg.permission.requestId, 'allow_once')}>
-                                {$t('approval.approve')}
+                            <button type="button" class="approval-btn accent-primary-btn" on:click={() => sendPermissionDecision(msg.permission.requestId, 'allow_once')}>
+                                {isCommandApproval ? $t('approval.approveCommand') : $t('approval.approve')}
                             </button>
                         </div>
                     {/if}
+                </div>
+            </div>
+        {:else if isGatewayNotice(msg)}
+            <div class="message role-gateway-notice bubble-in" data-id={msg.id}>
+                <div class="gateway-notice-card">
+                    <div class="gateway-notice-head">
+                        <Icon name="bell" size={13} />
+                        <span>{$t('chat.gatewayNotice')}</span>
+                        {#if msg.timestamp}
+                            <span class="bubble-time tabular" dir="ltr">{formatTime(msg.timestamp)}</span>
+                        {/if}
+                    </div>
+                    <div class="gateway-notice-body" dir="ltr"><code>{msg.content}</code></div>
                 </div>
             </div>
         {:else if msg.role === 'user'}
@@ -521,29 +625,47 @@
                                     {/if}
                                 </div>
                             {:else}
-                                <div class="timeline-step {tc.status === 'done' ? 'step-done' : tc.status === 'running' ? 'step-running' : 'step-error'}">
+                                {@const todoItems = parseTodoCall(tc)}
+                                {@const stepMeta = formatStepMeta(tc.arguments || tc.args)}
+                                <div class="timeline-step {tc.status === 'done' ? 'step-done' : tc.status === 'running' ? 'step-running' : tc.status === 'interrupted' ? 'step-interrupted' : 'step-error'}" data-tool-id={tc.id}>
                                     <div class="timeline-node">
                                         {#if tc.status === 'done'}
-                                            ✓
+                                            <Icon name="check" size={12} />
                                         {:else if tc.status === 'running'}
-                                            <span class="spinning">↻</span>
+                                            <Icon name="spinner" size={12} className="spinning" />
+                                        {:else if tc.status === 'interrupted'}
+                                            <Icon name="alert" size={12} />
                                         {:else}
-                                            ✕
+                                            <Icon name="x" size={12} />
                                         {/if}
                                     </div>
                                     <div class="timeline-body">
                                         <div class="timeline-title-row">
                                             <span class="step-title"><bdi>{tc.title || tc.name || 'Tool Execution'}</bdi></span>
                                             <span class="step-status-badge {tc.status}">
-                                                {tc.status === 'running' ? $t('tools.running') : tc.status === 'done' ? `✓ ${$t('tools.done')}` : `✕ ${$t('tools.error')}`}
+                                                {tc.status === 'running' ? $t('tools.running') : tc.status === 'done' ? $t('tools.done') : tc.status === 'interrupted' ? $t('tasks.interrupted') : $t('tools.error')}
                                             </span>
                                         </div>
-                                        {#if tc.arguments || tc.args}
-                                            <div class="step-meta" dir="ltr">
-                                                {typeof (tc.arguments || tc.args) === 'string' ? (tc.arguments || tc.args) : JSON.stringify(tc.arguments || tc.args)}
+                                        {#if todoItems}
+                                            <div class="todo-pretty-list">
+                                                {#each todoItems as ti (ti.id)}
+                                                    <div class="todo-pretty-row status-{ti.status}">
+                                                        <span class="todo-pretty-id tabular" dir="ltr">{ti.id}</span>
+                                                        <span class="todo-pretty-label bidi-plaintext" dir="auto">{ti.label}</span>
+                                                        <span class="status-badge badge-{ti.status === 'completed' || ti.status === 'done' ? 'done' : ti.status === 'in_progress' || ti.status === 'running' ? 'running' : 'pending'}">
+                                                            {ti.status === 'completed' || ti.status === 'done'
+                                                                ? $t('tasks.done')
+                                                                : ti.status === 'in_progress' || ti.status === 'running'
+                                                                ? $t('tasks.running')
+                                                                : $t('tasks.pending')}
+                                                        </span>
+                                                    </div>
+                                                {/each}
                                             </div>
+                                        {:else if stepMeta}
+                                            <div class="step-meta" dir="ltr">{stepMeta}</div>
                                         {/if}
-                                        {#if tc.result}
+                                        {#if tc.result && !todoItems}
                                             <details class="tool-result-details">
                                                 <summary class="tool-result-summary">{$t('chat.viewResult')}</summary>
                                                 {#if typeof tc.result === 'string' && isDiffText(tc.result)}
@@ -571,8 +693,20 @@
                         {/if}
 
                         <div class="safety-guarantee-pill">
-                            <span>🛡️ {$t('chat.safetyNote')}</span>
+                            <Icon name="shield" size={12} /> <span>{$t('chat.safetyNote')}</span>
                         </div>
+                        {#if showCircuitBreaker}
+                            <div class="circuit-breaker-card">
+                                <div class="cb-info">
+                                    <Icon name="alert" size={14} />
+                                    <span>{$t('breaker.warning', { count: consecutiveFailures })}</span>
+                                </div>
+                                <div class="cb-actions">
+                                    <button type="button" class="approval-btn chrome-pill" on:click={() => postToHost({ type: 'cancelTurn' })}>{$t('composer.stop')}</button>
+                                    <button type="button" class="approval-btn accent-primary-btn" on:click={() => ($activeTab = 'models')}>{$t('chat.changeModelBtn')}</button>
+                                </div>
+                            </div>
+                        {/if}
                     {/if}
                 {/if}
 

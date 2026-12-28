@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-29
+
+### Added
+- **Dual-Mode Remote Control Across All Hermes Messaging Platforms (`Models & Settings → Remote`):**
+  - Dynamically discovers all messaging platforms from Hermes Core (`hermes-agent/plugins/platforms/` + installed `kind: platform` plugins + non-secret `.env`/`config.yaml` presence flags — zero hardcoded list, zero tokens/secrets read into the UI).
+  - **Method A (Native Handoff):** Connects via `src/utils/hermesGatewayBridge.py` using Hermes's own authenticated `connect_gateway()` RPC (`handoff.request`, `handoff.state`) to hand ownership of a session to any configured messaging platform's `home_channel` (`Send to Mobile` button on session cards when enabled).
+  - **Method B (Live Mirror Plugin):** Optional, default-OFF `hermes-vscode-remote-mirror` plugin managed inside shared `%LOCALAPPDATA%\hermes\plugins\` routing redacted alerts through Hermes `cron.delivery_queue.enqueue` (no duplicate bot token or polling loop).
+  - **Security Controls:** Explicit warning banner when `approvals.approvers` is missing or contains `"*"`, inline `approvals.approvers` editor writing directly to shared `config.yaml`, granular privacy toggles (`mirrorApprovals`, `mirrorTurnSummary`, `mirrorToolProgress`, `mirrorIncludeDetails` — all OFF/minimal by default), and `Send Test Alert` verification action.
+- **Authoritative Persisted Tool & Session Lifecycle Status (`hermesDb.py`):** Replaced hardcoded `"status": "done"` on historical tool calls with real pairing against `role="tool"` rows (`error` aligned with Hermes `_tool_result_failed`, including trailing warning text after JSON payloads; `done`; `interrupted` when no tool result exists and session is closed/idle; `running` only for active `session_admissions`). Surfaces `errorToolCount`, `interruptedToolCount`, `handoffPlatform`/`handoffState`, and `endReason` across `SessionsPanel`, `TasksActivityStrip`, and `ChatTimeline`.
+- **Dynamic Extension Version Capsule (`ModelsPanel` → `System`):** Added a live `Extension Version` item inside `Hermes Core & Native Tools Status` reading directly from VS Code `extension.packageJSON.version` (`$appVersion`, zero hardcoding).
+
+### Fixed
+- **False `Responding...` / `90 done · 12 error` Replay Leak (`client.ts`, `chatView.ts`, `App.svelte`):** Raised `session/load` timeout (`30s → 60s`), added a post-settle/timeout replay grace window keeping `usage_update` open, tracked `isTurnActive` (`liveTurn`), and added cross-message `toolCall.id` deduplication across both extension host and Svelte store.
+- **Panel Margins & `Sessions` Card Redesign (`chatView.css`):** Added `display: flex; flex-direction: column; gap: 8px;` to `.panel-header` (fixing `0px` touching boxes in `Skills`, `Plugins`, `Connectors`, and `Sessions`), increased `.cards-list` gap to `8px`, and added full `.session-card` surface/border/hover/archived styling matching the rest of the Hermes Portal panels.
+
+## [1.3.1] - 2026-12-28
+
+### Fixed
+- **Marketplace Capsule Unstyled White Buttons (`Skills` / `Plugins` / `Connectors`):** Added complete Hermes Portal styling (dark & light themes) for `.marketplace-capsule-trigger`, `.marketplace-hover-panel`, `.mkt-sort-pill`, `.mkt-sort-pill.active`, `.mkt-refresh-btn`, `.mkt-count`, `.mkt-caret`, and `.mkt-meta-num`, plus 2-line description clamping in the capsule and 4-line clamping on long plugin descriptions (`PluginsPanel.svelte`) with full-text `title` tooltips.
+- **`Tools` / `Tasks` Drawer Separation in Light & Dark Modes:** Gave `.tasks-drawer-body` an elevated contrasting fill (`#eef0f6` on light theme, `--p-card-solid` on dark), a stronger `2px` bottom border, and a soft downward drop shadow so expanded drawers never blend into the chat timeline.
+- **Duplicate `{"output": ...}` Rows in `Tools` Count (`hermesDb.py`, `TasksActivityStrip.svelte`):** Stopped `query_messages()` from converting `role="tool"` output rows into synthetic `toolCalls` objects (which doubled `51` calls into `102`), and added a defensive filter for cached `{"output": ...}` entries in `TasksActivityStrip.svelte`.
+- **Internal Gateway Notice Display (`ChatTimeline.svelte`):** Messages containing `[INTERNAL NOTIFICATION` or `[IMPORTANT: Background process` now render as distinct `Background / Gateway Notice` cards instead of human user chat bubbles.
+- **Composer Size, Margins & Micro-Animations (`chatView.css`, `CommandCapsule.svelte`):** Tightened horizontal padding on `.composer-shell-dock`, enlarged `#prompt-input` (`rows="2"`, `min-height: 44px`), and added smooth `140–160ms` hover transitions and `popIn`/`drawerDrop` open animations across menus, drawers, cards, and popovers (respecting `prefers-reduced-motion`).
+- **Docs Sync (`README.md`):** Updated version badges (`1.3.1`), design system description (`Hermes Portal`), test count badge (`85 Passed`), compatibility matrix, and VSIX install command.
+
+## [1.3.0] - 2026-12-28
+
+### Added
+- **Hermes Portal Design System & Flex-Column Shell:** Replaced the patched `6,073`-line `chatView.css` (`212` `!important`, `31` `backdrop-filter`) with a compact flat-surface stylesheet derived directly from Nous Research Hermes Desktop (`Portal` navy ladder `#0a0a17`/`#0d0d1c`/`#171731`/`#202033`, signature `1px` composer bottom spectrum rim, AA status pairs, `.vscode-light` support, and CSS logical properties). Migrated `App.svelte` to a true `flex-direction: column` layout (zero clipping behind headers, zero bleed-through behind composer, zero `backdrop-filter` containing-block traps).
+- **Unified Inline SVG Icon Set (`Icon.svelte`):** Replaced broken Windows Chromium emojis (`🗜️`, `📌`, etc.) with crisp `currentColor` inline SVGs across navbar, composer, Run Plan Bar, and timeline.
+- **Goal Mode Architecture, Guardrails & Memory Manager (`ModelsPanel` 4 Sub-Tabs):** Added `Provider & Model`, `Goal & Guardrails`, `Memory & Rules`, and `System`:
+  - Physically persisted Goal Mode options (`injectEnvContext`, `requireVerification`, `proposeBeforeOutOfScope`, `injectAgentsMdSummary`, UI Circuit Breaker thresholds) injected directly into real ACP prompts.
+  - Direct surgical editor for shared `%LOCALAPPDATA%\hermes\config.yaml` (`compression.enabled`, `compression.threshold`, `tool_loop_guardrails.warnings_enabled`, `hard_stop_enabled`, `hard_stop_after.*`).
+  - Direct disk editor for shared Hermes `MEMORY.md`, `USER.md`, and workspace `<cwd>/AGENTS.md` with char-limit visibility and strict containment path validation (zero separate DB).
+
+### Fixed
+- **CRITICAL — `session/cancel` JSON-RPC Notification (`src/acp/client.ts`):** `session/cancel` is now sent as a notification (no `id`) matching Hermes `acp/agent/router.py:112`, so the `Stop` button actually cancels running gateway turns.
+- **`cancelTurn()` & Pending Approval Lock (`chatView.ts`, `permissionHandler.ts`):** Added `cancelAllPending()`, `try/catch`, buffer reset, `turnComplete` emission, and instant locking of pending `Approval needed` cards to `Cancelled`.
+- **Context Window vs. Cumulative Billing Mixing (`sessionController.ts`, `client.ts`):** Strictly separated live single-request `contextUsed / maxContext` (`usage_update`) from cumulative `sessionInputTokens / Output / Total` (`state.db` / `PromptResponse.usage`), fixing `550.3k/262.1k (100%)` false overflow banners.
+- **Timeline & Plan Bar Bug Fixes:** Fixed `47 running` counter bug (now displays separate `running · done · failed` counts), eliminated `{"locations":[]}` noise, pretty-printed `todo` payloads, wrapped full `Plan` task labels, added `Tools` filters with jump-to-timeline highlight, stopped `setupCodeBlocks()` from creating empty `code [Copy]` boxes while streaming `Thinking`, and distinguished `Approve Command` vs `Approve Edit` with risk indicators — keeping full live visibility of all commands and thinking.
+
 ## [1.2.1] - 2026-12-27
 
 ### Fixed

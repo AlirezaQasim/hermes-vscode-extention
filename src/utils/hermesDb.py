@@ -73,6 +73,138 @@ def get_db(db_path_str=None):
         sys.stderr.write(f"Error opening database {db_path}: {e}\n")
         return None
 
+def _extract_tool_failure(content, tool_name=""):
+    """Derive tool failure status from a persisted role='tool' row using Hermes's own semantics
+    (acp_adapter/tools.py): structured success=False, error field, failed/timeout status, or
+    nonzero exit_code (including JSON payloads followed by '[Tool loop warning: ...]' text)."""
+    if content is None:
+        return False, None
+    text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+    stripped = text.strip()
+    if not stripped:
+        return False, None
+
+    data = None
+    if isinstance(content, dict):
+        data = content
+    else:
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            if stripped.startswith("{"):
+                try:
+                    parsed, _ = json.JSONDecoder().raw_decode(stripped)
+                    if isinstance(parsed, dict):
+                        data = parsed
+                except Exception:
+                    data = None
+
+    if isinstance(data, dict):
+        if data.get("success") is False:
+            return True, str(data.get("error") or "Tool returned success=false")[:240]
+        if data.get("error"):
+            return True, str(data.get("error"))[:240]
+        status_val = str(data.get("status") or "").strip().lower()
+        if status_val in ("error", "failed", "failure", "timeout", "interrupted", "cancelled", "canceled"):
+            return True, str(data.get("error") or data.get("message") or data.get("output") or f"status={status_val}")[:240]
+        exit_code = data.get("exit_code")
+        if isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0:
+            return True, str(data.get("output") or f"exit_code={exit_code}")[:240]
+        return False, None
+
+    m = re.search(r'"exit_code"\s*:\s*(-?\d+)', stripped)
+    if m and int(m.group(1)) != 0:
+        return True, f"exit_code={m.group(1)}"
+    return False, None
+
+
+def _get_session_runtime_state(cursor, session_id):
+    """Read authoritative persisted session lifecycle & admission state from state.db."""
+    state = {
+        "endedAt": None,
+        "endReason": "",
+        "handoffState": "",
+        "handoffPlatform": "",
+        "handoffError": "",
+        "latestAdmissionStatus": "",
+        "latestAdmissionOutcome": "",
+        "turnStartedAt": None,
+        "isActiveRun": False
+    }
+    if not session_id:
+        return state
+    try:
+        cols = {c[1] for c in cursor.execute("PRAGMA table_info(sessions)").fetchall()}
+        pick = ["id"]
+        for c in ("ended_at", "end_reason", "handoff_state", "handoff_platform", "handoff_error", "turn_started_at"):
+            if c in cols:
+                pick.append(c)
+        row = cursor.execute(f"SELECT {', '.join(pick)} FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if row:
+            state["endedAt"] = row["ended_at"] if "ended_at" in cols else None
+            state["endReason"] = (row["end_reason"] or "") if "end_reason" in cols else ""
+            state["handoffState"] = (row["handoff_state"] or "") if "handoff_state" in cols else ""
+            state["handoffPlatform"] = (row["handoff_platform"] or "") if "handoff_platform" in cols else ""
+            state["handoffError"] = (row["handoff_error"] or "") if "handoff_error" in cols else ""
+            state["turnStartedAt"] = row["turn_started_at"] if "turn_started_at" in cols else None
+    except Exception:
+        pass
+    try:
+        has_adm = cursor.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_admissions'").fetchone()
+        if has_adm:
+            adm = cursor.execute(
+                "SELECT status, outcome FROM session_admissions WHERE target_session_id = ? ORDER BY seq DESC LIMIT 1",
+                (session_id,)
+            ).fetchone()
+            if adm:
+                state["latestAdmissionStatus"] = str(adm["status"] or "")
+                state["latestAdmissionOutcome"] = str(adm["outcome"] or "")
+    except Exception:
+        pass
+
+    adm_st = state["latestAdmissionStatus"].lower()
+    state["isActiveRun"] = (state["endedAt"] is None) and (adm_st in ("running", "started", "active", "in_progress", "pending"))
+    return state
+
+
+def _summarize_session_tool_counts(cursor, session_id, has_active_run=False):
+    """Compute real (error_count, interrupted_count) for a session from its persisted rows."""
+    try:
+        rows = cursor.execute(
+            "SELECT role, tool_call_id, tool_calls, tool_name, content FROM messages WHERE session_id = ? ORDER BY id ASC",
+            (session_id,)
+        ).fetchall()
+    except Exception:
+        return 0, 0
+    results_by_id = {}
+    for r in rows:
+        if r["role"] == "tool" and r["tool_call_id"]:
+            is_err, _ = _extract_tool_failure(r["content"], r["tool_name"] or "")
+            results_by_id[str(r["tool_call_id"])] = is_err
+    err_count = 0
+    int_count = 0
+    for r in rows:
+        if r["role"] == "assistant" and r["tool_calls"]:
+            try:
+                raw_tc = json.loads(r["tool_calls"])
+                if not isinstance(raw_tc, list):
+                    continue
+                for item in raw_tc:
+                    if not isinstance(item, dict):
+                        continue
+                    tc_id = str(item.get("id") or item.get("call_id") or "")
+                    if tc_id and tc_id in results_by_id:
+                        if results_by_id[tc_id]:
+                            err_count += 1
+                    elif not has_active_run:
+                        int_count += 1
+            except Exception:
+                pass
+    return err_count, int_count
+
+
 def query_sessions(db_path_str=None, limit=100):
     conn = get_db(db_path_str)
     if not conn:
@@ -82,6 +214,12 @@ def query_sessions(db_path_str=None, limit=100):
         cols = {c[1] for c in cursor.execute("PRAGMA table_info(sessions)").fetchall()}
         has_rev = "transcript_revision" in cols
         has_tokens = all(k in cols for k in ("input_tokens", "output_tokens", "cache_read_tokens", "reasoning_tokens", "api_call_count"))
+
+        extra_cols = []
+        for c in ("ended_at", "end_reason", "handoff_state", "handoff_platform", "handoff_error"):
+            if c in cols:
+                extra_cols.append(f"{c}")
+        extra_sql = (", " + ", ".join(extra_cols)) if extra_cols else ""
 
         where_clause = "(message_count > 0 OR COALESCE(transcript_revision, 0) > 0)" if has_rev else "message_count > 0"
         token_cols = (
@@ -94,7 +232,7 @@ def query_sessions(db_path_str=None, limit=100):
         rows = cursor.execute(f"""
             SELECT id, title, model, cwd, message_count, source,
                    started_at, COALESCE(last_activity_at, started_at) as last_active,
-                   COALESCE(archived, 0) as archived{token_cols}
+                   COALESCE(archived, 0) as archived{token_cols}{extra_sql}
             FROM sessions
             WHERE {where_clause}
             ORDER BY last_active DESC
@@ -103,6 +241,8 @@ def query_sessions(db_path_str=None, limit=100):
         
         result = []
         for r in rows:
+            rt = _get_session_runtime_state(cursor, r["id"])
+            err_n, int_n = _summarize_session_tool_counts(cursor, r["id"], rt["isActiveRun"])
             item = {
                 "id": r["id"],
                 "title": r["title"] or r["id"],
@@ -112,7 +252,15 @@ def query_sessions(db_path_str=None, limit=100):
                 "source": r["source"] or "cli",
                 "startedAt": r["started_at"] or 0,
                 "lastActive": r["last_active"] or 0,
-                "archived": bool(r["archived"])
+                "archived": bool(r["archived"]),
+                "endedAt": rt["endedAt"],
+                "endReason": rt["endReason"],
+                "handoffState": rt["handoffState"],
+                "handoffPlatform": rt["handoffPlatform"],
+                "handoffError": rt["handoffError"],
+                "latestAdmissionStatus": rt["latestAdmissionStatus"],
+                "errorToolCount": err_n,
+                "interruptedToolCount": int_n
             }
             if has_tokens:
                 item.update({
@@ -393,16 +541,29 @@ def query_messages(db_path_str, session_id):
         cursor = conn.cursor()
         cols = [c[1] for c in cursor.execute("PRAGMA table_info(messages)").fetchall()]
         has_meta = "display_metadata" in cols
+        has_tc_id = "tool_call_id" in cols
         meta_field = ", COALESCE(display_metadata, '') as display_metadata" if has_meta else ""
+        tc_id_field = ", COALESCE(tool_call_id, '') as tool_call_id" if has_tc_id else ""
 
         rows = cursor.execute(f"""
             SELECT id, role, content, tool_calls, tool_name, reasoning, timestamp, 
-                   COALESCE(display_kind, '') as display_kind{meta_field}
+                   COALESCE(display_kind, '') as display_kind{tc_id_field}{meta_field}
             FROM messages
             WHERE session_id = ?
             ORDER BY id ASC
         """, (session_id,)).fetchall()
         
+        runtime_state = _get_session_runtime_state(cursor, session_id)
+        tool_results_by_id = {}
+        for r in rows:
+            if has_tc_id and r["role"] == "tool" and r["tool_call_id"]:
+                is_err, err_text = _extract_tool_failure(r["content"], r["tool_name"] or "")
+                tool_results_by_id[str(r["tool_call_id"])] = {
+                    "isError": is_err,
+                    "error": err_text,
+                    "result": (r["content"] or "")[:2000]
+                }
+
         result = []
         for r in rows:
             tc = None
@@ -418,23 +579,38 @@ def query_messages(db_path_str, session_id):
                                 args = json.loads(args) if isinstance(args, str) else args
                             except Exception:
                                 pass
-                            tc.append({
-                                "id": item.get("id") or str(r["id"]),
+                            tc_id = str(item.get("id") or item.get("call_id") or r["id"])
+                            paired = tool_results_by_id.get(tc_id)
+                            if paired is not None:
+                                status_val = "error" if paired["isError"] else "done"
+                                err_val = paired["error"]
+                                res_val = paired["result"]
+                            elif runtime_state["isActiveRun"]:
+                                status_val = "running"
+                                err_val = None
+                                res_val = None
+                            else:
+                                status_val = "interrupted"
+                                err_val = "No matching tool result recorded before session stopped/closed"
+                                res_val = None
+                            entry = {
+                                "id": tc_id,
                                 "name": fn.get("name") or item.get("name") or "tool",
                                 "args": args,
-                                "status": "done"
-                            })
+                                "status": status_val
+                            }
+                            if err_val:
+                                entry["error"] = err_val
+                            if res_val is not None:
+                                entry["result"] = res_val
+                            tc.append(entry)
                     elif isinstance(raw_tc, dict):
                         tc = [raw_tc]
                 except Exception:
                     tc = None
             elif r["role"] == "tool":
-                tc = [{
-                    "id": str(r["id"]),
-                    "name": r["tool_name"] or "tool",
-                    "args": r["content"],
-                    "status": "done"
-                }]
+                # Keep role="tool" rows as tool output messages rather than fabricating duplicate toolCalls entries.
+                tc = None
             
             error_msg = None
             error_code = None
@@ -1549,6 +1725,167 @@ def do_save_model_config(hermes_home_str, provider, model, api_key=None, base_ur
         sys.stderr.write(f"Error saving model config: {e}\n")
         return {"success": False, "error": str(e)}
 
+def query_messaging_platforms(hermes_home_str=None):
+    """Discover all Hermes messaging platforms dynamically (bundled + installed plugins)
+    and check non-secret configuration flags from .env and config.yaml.
+    NEVER returns secret/token values."""
+    h_home = get_hermes_home(hermes_home_str)
+    env_keys = set()
+    env_path = h_home / ".env"
+    if env_path.exists():
+        try:
+            for line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if s and not s.startswith("#") and "=" in s:
+                    k, v = s.split("=", 1)
+                    if v.strip():
+                        env_keys.add(k.strip())
+        except Exception:
+            pass
+
+    cfg_text = ""
+    cfg_path = h_home / "config.yaml"
+    if cfg_path.exists():
+        try:
+            cfg_text = cfg_path.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            cfg_text = ""
+
+    def parse_plugin_yaml(yml_path):
+        txt = yml_path.read_text(encoding="utf-8", errors="ignore")
+        def field(name):
+            m = re.search(rf"^{name}:\s*(.+)$", txt, re.M)
+            return m.group(1).strip().strip("'\"") if m else ""
+        req_env = re.findall(r"^\s*-\s*name:\s*([A-Z0-9_]+)", txt.split("optional_env:", 1)[0], re.M) if "requires_env:" in txt else []
+        opt_part = txt.split("optional_env:", 1)[1] if "optional_env:" in txt else ""
+        opt_env = re.findall(r"^\s*-\s*name:\s*([A-Z0-9_]+)", opt_part, re.M)
+        return {
+            "manifestName": field("name"),
+            "label": field("label"),
+            "kind": field("kind"),
+            "description": field("description"),
+            "requiresEnv": req_env,
+            "optionalEnv": opt_env
+        }
+
+    platforms = {}
+    def add_platform(dir_id, yml_path, source_kind):
+        meta = parse_plugin_yaml(yml_path) if yml_path and yml_path.exists() else {}
+        if source_kind == "installed" and meta.get("kind") and meta.get("kind") != "platform":
+            return
+        if dir_id == "hermes-vscode-remote-mirror":
+            return
+        key = dir_id.lower()
+        if dir_id == "hermes-mobile-app-connector":
+            key = "push"
+        label = meta.get("label") or dir_id.replace("_", " ").replace("-", " ").title()
+        req = meta.get("requiresEnv") or []
+        opt = meta.get("optionalEnv") or []
+        all_env = req + opt
+        prefix = key.upper().replace("-", "_")
+
+        has_req = all(k in env_keys for k in req) if req else any(k in env_keys for k in all_env if "TOKEN" in k or "SECRET" in k or "KEY" in k or "URL" in k)
+        home_keys = [k for k in all_env if "HOME_CHANNEL" in k and not k.endswith("_NAME")]
+        allow_keys = [k for k in all_env if "ALLOWED" in k]
+        has_home = any(k in env_keys for k in home_keys) or (f"{prefix}_HOME_CHANNEL" in env_keys)
+        has_allowlist = any(k in env_keys for k in allow_keys) or (f"{prefix}_ALLOWED_USERS" in env_keys)
+        configured = bool(has_req or (f"{prefix}_BOT_TOKEN" in env_keys))
+
+        platforms[key] = {
+            "id": key,
+            "label": label,
+            "source": source_kind,
+            "installed": True,
+            "configured": configured,
+            "hasHomeChannel": bool(has_home),
+            "hasAllowlist": bool(has_allowlist),
+            "requiresEnvKeys": req,
+            "homeEnvKey": home_keys[0] if home_keys else f"{prefix}_HOME_CHANNEL"
+        }
+
+    bundled_dir = h_home / "hermes-agent" / "plugins" / "platforms"
+    if bundled_dir.is_dir():
+        for d in sorted(bundled_dir.iterdir()):
+            if d.is_dir() and (d / "__init__.py").exists():
+                yml = d / "plugin.yaml"
+                if not yml.exists():
+                    yml = d / "plugin.yml"
+                add_platform(d.name, yml if yml.exists() else None, "bundled")
+
+    installed_dir = h_home / "plugins"
+    if installed_dir.is_dir():
+        for d in sorted(installed_dir.iterdir()):
+            if d.is_dir():
+                yml = d / "plugin.yaml"
+                if not yml.exists():
+                    yml = d / "plugin.yml"
+                if yml.exists():
+                    add_platform(d.name, yml, "installed")
+
+    approvers = []
+    approvals_mode = "manual"
+    in_appr = False
+    in_list = False
+    for raw in cfg_text.splitlines():
+        if raw.startswith("approvals:"):
+            in_appr = True
+            in_list = False
+            continue
+        if in_appr:
+            if raw.strip() and not raw.strip().startswith("#") and len(raw) - len(raw.lstrip()) == 0:
+                in_appr = False
+                in_list = False
+                continue
+            s = raw.strip()
+            if s.startswith("mode:"):
+                approvals_mode = s.split(":", 1)[1].strip().strip("'\"")
+                in_list = False
+            elif s.startswith("approvers:"):
+                rhs = s.split(":", 1)[1].strip()
+                if rhs.startswith("[") and rhs.endswith("]"):
+                    inner = rhs[1:-1].strip()
+                    approvers = [x.strip().strip("'\"") for x in inner.split(",") if x.strip()] if inner else []
+                    in_list = False
+                else:
+                    in_list = True
+            elif in_list and s.startswith("- "):
+                approvers.append(s[2:].strip().strip("'\""))
+
+    mirror_enabled = False
+    in_plugins = False
+    in_enabled = False
+    for raw in cfg_text.splitlines():
+        if raw.startswith("plugins:"):
+            in_plugins = True
+            in_enabled = False
+            continue
+        if in_plugins:
+            if raw.strip() and not raw.strip().startswith("#") and len(raw) - len(raw.lstrip()) == 0:
+                break
+            s = raw.strip()
+            if s.startswith("enabled:"):
+                in_enabled = True
+                if "hermes-vscode-remote-mirror" in s:
+                    mirror_enabled = True
+            elif s.startswith("disabled:"):
+                in_enabled = False
+            elif in_enabled and s.startswith("- "):
+                if s[2:].strip().strip("'\"") == "hermes-vscode-remote-mirror":
+                    mirror_enabled = True
+
+    sorted_platforms = sorted(
+        platforms.values(),
+        key=lambda p: (0 if p["configured"] else 1, 0 if p["hasHomeChannel"] else 1, p["label"].lower())
+    )
+    return {
+        "platforms": sorted_platforms,
+        "approvalsMode": approvals_mode,
+        "approvers": approvers,
+        "approversIsWildcard": (len(approvers) == 0 or "*" in approvers),
+        "mirrorPluginEnabled": mirror_enabled
+    }
+
+
 def save_model_config(hermes_home_str, provider, model, api_key=None, base_url=None):
     print(json.dumps(do_save_model_config(hermes_home_str, provider, model, api_key, base_url)))
 
@@ -1604,6 +1941,20 @@ def run_daemon():
                 db_p = req.get("dbPath") or ""
                 sid = req.get("sessionId") or ""
                 res_data = query_session_usage(db_p, sid)
+            elif action in ("messaging_platforms", "messagingPlatforms"):
+                h_home = req.get("hermesHome") or ""
+                res_data = query_messaging_platforms(h_home)
+            elif action in ("session_state", "sessionState"):
+                db_p = req.get("dbPath") or ""
+                sid = req.get("sessionId") or ""
+                c = get_db(db_p)
+                if c:
+                    try:
+                        res_data = _get_session_runtime_state(c.cursor(), sid)
+                    finally:
+                        c.close()
+                else:
+                    res_data = {}
             elif action == "save_model":
                 h_home = req.get("hermesHome") or ""
                 prov = req.get("provider") or "openrouter"
@@ -1650,6 +2001,9 @@ if __name__ == "__main__":
         db_path = sys.argv[2] if len(sys.argv) > 2 else ""
         sid = sys.argv[3] if len(sys.argv) > 3 else ""
         print(json.dumps(query_session_usage(db_path, sid)))
+    elif action in ("messaging_platforms", "messaging-platforms"):
+        h_home = sys.argv[2] if len(sys.argv) > 2 else ""
+        print(json.dumps(query_messaging_platforms(h_home)))
     elif action == "archive":
         args = sys.argv[2:]
         if len(args) >= 3:

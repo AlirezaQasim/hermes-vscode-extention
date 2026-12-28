@@ -176,6 +176,12 @@ export class PermissionHandler {
         this.pendingRequests.delete(requestId);
     }
 
+    cancelAllPending(): string[] {
+        const ids = Array.from(this.pendingRequests.keys());
+        this.pendingRequests.clear();
+        return ids;
+    }
+
     clear(): void {
         this.pendingRequests.clear();
         this.sessionAllowedKeys.clear();

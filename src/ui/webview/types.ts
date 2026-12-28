@@ -3,7 +3,7 @@ export type TabId = 'chat' | 'sessions' | 'skills' | 'plugins' | 'connectors' | 
 export interface PlanTaskItem {
     id: string;
     label: string;
-    status: 'pending' | 'running' | 'done' | 'error';
+    status: 'pending' | 'running' | 'done' | 'error' | 'interrupted';
 }
 
 export interface McpServerInfo {
@@ -21,7 +21,7 @@ export interface PermissionCardData {
     targetPath?: string | undefined;
     command?: string | undefined;
     diffText?: string | undefined;
-    decision?: 'pending' | 'approved' | 'session' | 'denied' | undefined;
+    decision?: 'pending' | 'approved' | 'session' | 'denied' | 'cancelled' | undefined;
 }
 
 export interface AttachmentItem {
@@ -46,7 +46,7 @@ export interface ToolCallItem {
     name: string;
     title?: string;
     kind?: string;
-    status: 'running' | 'done' | 'error';
+    status: 'running' | 'done' | 'error' | 'interrupted';
     args?: any;
     arguments?: any;
     result?: any;
@@ -82,6 +82,48 @@ export interface HermesSession {
     updatedAt?: number;
     lastActive?: number;
     archived?: boolean;
+    endedAt?: number | null;
+    endReason?: string;
+    handoffState?: string;
+    handoffPlatform?: string;
+    handoffError?: string;
+    latestAdmissionStatus?: string;
+    errorToolCount?: number;
+    interruptedToolCount?: number;
+}
+
+export interface MessagingPlatformInfo {
+    id: string;
+    label: string;
+    source: 'bundled' | 'installed';
+    installed: boolean;
+    configured: boolean;
+    hasHomeChannel: boolean;
+    hasAllowlist: boolean;
+    requiresEnvKeys: string[];
+    homeEnvKey: string;
+}
+
+export interface RemoteControlSettings {
+    handoffEnabled: boolean;
+    defaultPlatform: string;
+    mirrorEnabled: boolean;
+    mirrorPlatform: string;
+    mirrorToolProgress: boolean;
+    mirrorApprovals: boolean;
+    mirrorTurnSummary: boolean;
+    mirrorIncludeDetails: boolean;
+}
+
+export interface RemoteControlState {
+    settings: RemoteControlSettings;
+    platforms: MessagingPlatformInfo[];
+    approvalsMode: string;
+    approvers: string[];
+    approversIsWildcard: boolean;
+    mirrorPluginEnabled: boolean;
+    loading: boolean;
+    error?: string | null;
 }
 
 export interface SkillInfo {
@@ -223,6 +265,9 @@ export interface TokenUsageMetrics {
     maxContext: number;
     percentUsed: number;
     ceilingSource?: string;
+    sessionInputTokens?: number;
+    sessionOutputTokens?: number;
+    sessionTotalTokens?: number;
     cachedTokens?: number;
     reasoningTokens?: number;
     apiCallCount?: number;
@@ -261,6 +306,37 @@ export interface ExtensionConfig {
     version?: string;
 }
 
+export interface GoalArchitectureSettings {
+    injectEnvContext: boolean;
+    requireVerification: boolean;
+    proposeBeforeOutOfScope: boolean;
+    injectAgentsMdSummary: boolean;
+    circuitBreakerEnabled: boolean;
+    circuitBreakerFailures: number;
+    circuitBreakerMinutes: number;
+}
+
+export interface HermesGuardrailConfig {
+    compressionEnabled: boolean;
+    compressionThreshold: number;
+    warningsEnabled: boolean;
+    hardStopEnabled: boolean;
+    hardStopExactFailure: number;
+    hardStopSameToolFailure: number;
+    memoryCharLimit: number;
+    userCharLimit: number;
+}
+
+export interface MemoryFileEntry {
+    kind: 'memory' | 'user' | 'agents';
+    label: string;
+    path: string;
+    content: string;
+    charCount: number;
+    charLimit: number;
+    exists: boolean;
+}
+
 export interface HostUpdateMessage {
     type: 'update';
     activeTab?: TabId;
@@ -278,6 +354,10 @@ export interface HostUpdateMessage {
     mcpServers?: McpServerInfo[];
     planTasks?: PlanTaskItem[];
     systemStatus?: SystemStatusInfo | null;
+    goalSettings?: GoalArchitectureSettings;
+    guardrailConfig?: HermesGuardrailConfig;
+    memoryFiles?: MemoryFileEntry[];
+    remoteControl?: RemoteControlState;
     config?: ExtensionConfig;
 }
 
@@ -327,4 +407,13 @@ export type WebviewToHostMessage =
     | { type: 'toggleMcpServer'; name: string; enabled: boolean }
     | { type: 'openConfigFile' }
     | { type: 'permissionDecision'; requestId: string; decision: 'allow_once' | 'allow_session' | 'deny' }
-    | { type: 'quickSwapModel'; provider: string; model: string };
+    | { type: 'quickSwapModel'; provider: string; model: string }
+    | { type: 'saveGoalSettings'; settings: Partial<GoalArchitectureSettings> }
+    | { type: 'saveGuardrailConfig'; patch: Partial<HermesGuardrailConfig> }
+    | { type: 'loadMemoryFiles' }
+    | { type: 'saveMemoryFile'; kind: 'memory' | 'user' | 'agents'; content: string }
+    | { type: 'loadRemoteControl' }
+    | { type: 'saveRemoteSettings'; settings: Partial<RemoteControlSettings> }
+    | { type: 'saveRemoteApprovers'; approvers: string[] | string }
+    | { type: 'handoffSession'; sessionId: string; platform?: string }
+    | { type: 'testMirrorAlert'; platform: string };

@@ -23,6 +23,23 @@ import { MarketplaceController } from './controllers/marketplaceController';
 import { VoiceController } from './controllers/voiceController';
 import { SessionController, extractThinkingAndContent, parsePlanEntries } from './controllers/sessionController';
 import { WatcherCoordinator } from './controllers/watcherCoordinator';
+import {
+    GoalConfigController,
+    DEFAULT_GOAL_SETTINGS,
+    buildEnvContextLine,
+    buildGoalPromptPrefix,
+    sanitizeGoalSettings,
+    type GoalArchitectureSettings,
+    type HermesGuardrailConfig,
+    type MemoryFileEntry
+} from './controllers/goalConfigController';
+import {
+    RemoteControlController,
+    DEFAULT_REMOTE_SETTINGS,
+    sanitizeRemoteSettings,
+    type RemoteControlSettings,
+    type DiscoveredPlatformsPayload
+} from './controllers/remoteControlController';
 
 interface ChatMessage {
     id: string;
@@ -37,17 +54,6 @@ interface ChatMessage {
     errorCode?: string | undefined;
     permission?: PermissionCardData | undefined;
 }
-
-const GOAL_MODE_PREFIX = [
-    '[AUTONOMOUS GOAL MODE — Workspace-scoped]',
-    'Execute the task below autonomously end-to-end using your available tools (`todo`, `delegate_task`, `terminal`, file tools):',
-    '1. Plan: break work into clear checklist items via `todo` / ACP plan.',
-    '2. Build: make minimal, clean edits strictly inside the active workspace.',
-    '3. Verify/Test: run relevant checks/tests and confirm results.',
-    '4. Self-Fix: fix any failures you find and re-verify.',
-    '5. Summary: finish with a concise summary of changes and verification results.',
-    '---'
-].join('\n');
 
 export class ChatViewProvider implements vscode.WebviewViewProvider {
     public static readonly viewType = 'hermes.chat';
@@ -70,6 +76,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private voiceController: VoiceController;
     private sessionController: SessionController;
     private watcherCoordinator: WatcherCoordinator;
+    private goalConfigController: GoalConfigController;
+    private remoteControlController: RemoteControlController;
 
     private messages: ChatMessage[] = [];
     private planTasks: PlanTaskItem[] = [];
@@ -82,7 +90,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     private pendingThinking = '';
     private selectedCwd: string | null = null;
     private isStreamingInsideThink = false;
+    private isTurnActive = false;
     private activeTab: TabId = 'chat';
+    private goalSettings: GoalArchitectureSettings = { ...DEFAULT_GOAL_SETTINGS };
+    private guardrailConfig: HermesGuardrailConfig | null = null;
+    private memoryFiles: MemoryFileEntry[] = [];
+    private remoteSettings: RemoteControlSettings = { ...DEFAULT_REMOTE_SETTINGS };
+    private remoteDiscovered: DiscoveredPlatformsPayload = {
+        platforms: [],
+        approvalsMode: 'manual',
+        approvers: [],
+        approversIsWildcard: true,
+        mirrorPluginEnabled: false
+    };
+    private remoteLoading = false;
+    private remoteError: string | null = null;
 
     private allSessions: any[] = [];
     private allSkills: any[] = [];
@@ -128,6 +150,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
         this.watcherCoordinator = new WatcherCoordinator(logger);
         this.sessionController = new SessionController(logger, this.configService, this.sessionService);
+        this.goalConfigController = new GoalConfigController(logger);
+        this.remoteControlController = new RemoteControlController(logger, context.extensionPath);
+        this.goalSettings = sanitizeGoalSettings(
+            this.context.globalState?.get<Partial<GoalArchitectureSettings>>('hermes.goalSettings')
+        );
+        this.remoteSettings = sanitizeRemoteSettings(
+            this.context.globalState?.get<Partial<RemoteControlSettings>>('hermes.remoteSettings')
+        );
+        this.guardrailConfig = this.goalConfigController.readGuardrails();
 
         this.syncController = new SyncController({
             logger,
@@ -334,6 +365,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.pendingAgentMessage = '';
         this.pendingThinking = '';
         this.isStreamingInsideThink = false;
+        this.isTurnActive = false;
         this.agentActivity = { state: 'idle', label: this.connected ? 'Local CLI' : 'Disconnected', detail: '' };
         this.activeTab = 'chat';
         this.hydrateSessionTokenUsage().then(() => {
@@ -346,6 +378,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.pendingAgentMessage = '';
         this.pendingThinking = '';
         this.isStreamingInsideThink = false;
+        this.isTurnActive = false;
         this.agentActivity = { state: 'idle', label: this.connected ? 'Local CLI' : 'Disconnected', detail: '' };
         this.refresh();
         this.postMessage({ type: 'turnComplete', agentActivity: this.agentActivity });
@@ -399,6 +432,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
 
     private appendAgentMessageContent(content: string): void {
+        if (!this.isTurnActive) {
+            return;
+        }
         this.pendingAgentMessage += content;
         this.agentActivity = { state: 'streaming', label: 'Responding...', detail: '' };
 
@@ -414,7 +450,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             chunkType: 'content',
             text: content,
             content: this.pendingAgentMessage,
-            agentActivity: this.agentActivity
+            agentActivity: this.agentActivity,
+            liveTurn: this.isTurnActive
         });
     }
 
@@ -427,6 +464,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
 
     addThoughtChunk(content: string): void {
+        if (!this.isTurnActive) {
+            return;
+        }
         this.pendingThinking += content;
         this.agentActivity = { state: 'thinking', label: 'Thinking...', detail: '' };
 
@@ -442,7 +482,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             chunkType: 'thought',
             text: content,
             thinking: this.pendingThinking,
-            agentActivity: this.agentActivity
+            agentActivity: this.agentActivity,
+            liveTurn: this.isTurnActive
         });
     }
 
@@ -468,6 +509,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return { isSkill: false };
     }
 
+    private findExistingToolCall(id: string): { msg: ChatMessage; tc: any; idx: number } | null {
+        for (let i = this.messages.length - 1; i >= 0; i--) {
+            const msg = this.messages[i]!;
+            if (!msg.toolCalls || !Array.isArray(msg.toolCalls)) continue;
+            const idx = msg.toolCalls.findIndex((t: any) => t.id === id);
+            if (idx !== -1) return { msg, tc: msg.toolCalls[idx], idx };
+        }
+        return null;
+    }
+
     addToolCall(toolCall: any): void {
         const id = toolCall.id || toolCall.toolCallId || toolCall.tool_call_id || `tc-${Date.now()}`;
         const rawName = toolCall.name || toolCall.title?.split(':')[0]?.trim() || toolCall.kind || 'tool';
@@ -484,18 +535,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             }
         }
 
-        this.agentActivity = skillCheck.isSkill
-            ? { state: 'writing_skill', label: `Writing Skill: ${skillCheck.skillName || 'Skill'}`, detail: skillCheck.skillName || '' }
-            : { state: 'tool', label: `Tool: ${rawName}`, detail: rawName };
-
-        let lastMsg = this.messages[this.messages.length - 1];
-        if (!lastMsg || lastMsg.role !== 'assistant') {
-            lastMsg = { id: `msg-${Date.now()}`, role: 'assistant', content: '', timestamp: new Date() };
-            this.messages.push(lastMsg);
+        // Cross-message deduplication prevents replayed ACP tool_call frames from duplicating DB rows.
+        const existing = this.findExistingToolCall(id);
+        if (existing && !this.isTurnActive) {
+            return;
         }
 
-        lastMsg.toolCalls = lastMsg.toolCalls || [];
-        const existingIdx = lastMsg.toolCalls.findIndex((t: any) => t.id === id);
+        if (this.isTurnActive) {
+            this.agentActivity = skillCheck.isSkill
+                ? { state: 'writing_skill', label: `Writing Skill: ${skillCheck.skillName || 'Skill'}`, detail: skillCheck.skillName || '' }
+                : { state: 'tool', label: `Tool: ${rawName}`, detail: rawName };
+        }
+
         const tcItem = {
             id,
             name: rawName,
@@ -507,44 +558,60 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             skillName: skillCheck.skillName
         };
 
-        if (existingIdx !== -1) lastMsg.toolCalls[existingIdx] = { ...lastMsg.toolCalls[existingIdx], ...tcItem };
-        else lastMsg.toolCalls.push(tcItem);
+        if (existing) {
+            existing.msg.toolCalls![existing.idx] = { ...existing.tc, ...tcItem };
+        } else {
+            if (!this.isTurnActive) return;
+            let lastMsg = this.messages[this.messages.length - 1];
+            if (!lastMsg || lastMsg.role !== 'assistant') {
+                lastMsg = { id: `msg-${Date.now()}`, role: 'assistant', content: '', timestamp: new Date() };
+                this.messages.push(lastMsg);
+            }
+            lastMsg.toolCalls = lastMsg.toolCalls || [];
+            lastMsg.toolCalls.push(tcItem);
+        }
 
-        this.postMessage({ type: 'toolCall', toolCall: tcItem, agentActivity: this.agentActivity });
+        this.postMessage({
+            type: 'toolCall',
+            toolCall: tcItem,
+            agentActivity: this.agentActivity,
+            liveTurn: this.isTurnActive
+        });
     }
 
     updateToolCall(update: any): void {
         const updateId = update.id || update.toolCallId || update.tool_call_id;
         let isSkillUpdate = false;
-        const lastMsg = this.messages[this.messages.length - 1];
-        const status = update.status === 'completed' ? 'done' : (update.status || 'done');
+        const found = updateId ? this.findExistingToolCall(updateId) : null;
+        const status = update.status === 'completed' ? 'done' : (update.status === 'failed' ? 'error' : (update.status || 'done'));
         const result = update.result || update.rawOutput || (update.content ? this.extractResultText(update.content) : undefined);
 
-        if (lastMsg && lastMsg.toolCalls) {
-            const toolCall = lastMsg.toolCalls.find((t) => t.id === updateId);
-            if (toolCall) {
-                toolCall.status = status;
-                toolCall.result = result;
-                toolCall.error = update.error;
-                if (toolCall.isSkill && toolCall.status === 'done') isSkillUpdate = true;
-            }
+        if (found) {
+            found.tc.status = status;
+            if (result !== undefined) found.tc.result = result;
+            if (update.error !== undefined) found.tc.error = update.error;
+            if (found.tc.isSkill && found.tc.status === 'done') isSkillUpdate = true;
         }
 
         if (isSkillUpdate) {
             this.loadDashboardData().then(() => this.refresh());
         }
 
-        const hasRunningTools = lastMsg?.toolCalls?.some((t: any) => t.status === 'running');
-        if (!hasRunningTools) {
-            this.agentActivity = this.pendingAgentMessage
-                ? { state: 'streaming', label: 'Responding...', detail: '' }
-                : { state: 'thinking', label: 'Thinking...', detail: '' };
+        if (this.isTurnActive) {
+            const lastMsg = this.messages[this.messages.length - 1];
+            const hasRunningTools = lastMsg?.toolCalls?.some((t: any) => t.status === 'running');
+            if (!hasRunningTools) {
+                this.agentActivity = this.pendingAgentMessage
+                    ? { state: 'streaming', label: 'Responding...', detail: '' }
+                    : { state: 'thinking', label: 'Thinking...', detail: '' };
+            }
         }
 
         this.postMessage({
             type: 'toolCallUpdate',
             update: { id: updateId, status, result, error: update.error },
-            agentActivity: this.agentActivity
+            agentActivity: this.agentActivity,
+            liveTurn: this.isTurnActive
         });
     }
 
@@ -615,8 +682,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
 
     private resolveAllPendingPermissions(fallback: string): void {
+        const nextStatus = fallback === 'deny' || fallback === 'cancelled' ? 'cancelled' : 'approved';
+        for (const msg of this.messages) {
+            if (msg.permission && (!msg.permission.decision || msg.permission.decision === 'pending')) {
+                msg.permission.decision = nextStatus;
+            }
+        }
         for (const [key, resolver] of this.pendingPermissionResolvers.entries()) {
-            resolver(fallback);
+            resolver(fallback === 'cancelled' ? 'deny' : fallback);
             this.pendingPermissionResolvers.delete(key);
         }
     }
@@ -971,6 +1044,108 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             case 'compressContext':
                 await this.handleCompressContext();
                 break;
+            case 'saveGoalSettings': {
+                this.goalSettings = sanitizeGoalSettings({ ...this.goalSettings, ...(message.settings || {}) });
+                await this.context.globalState.update('hermes.goalSettings', this.goalSettings);
+                this.postMessage({ type: 'goalSettingsSaved', settings: this.goalSettings });
+                this.refresh();
+                break;
+            }
+            case 'saveGuardrailConfig': {
+                try {
+                    this.guardrailConfig = await this.goalConfigController.saveGuardrails(message.patch || {});
+                    this.postMessage({ type: 'guardrailConfigSaved', config: this.guardrailConfig, success: true });
+                    this.refresh();
+                } catch (err: any) {
+                    this.postMessage({ type: 'guardrailConfigSaved', success: false, error: err?.message || String(err) });
+                }
+                break;
+            }
+            case 'loadMemoryFiles': {
+                this.memoryFiles = this.goalConfigController.readMemoryFiles(this.getCurrentCwd());
+                this.guardrailConfig = this.goalConfigController.readGuardrails();
+                this.postMessage({ type: 'memoryFilesLoaded', files: this.memoryFiles });
+                this.refresh();
+                break;
+            }
+            case 'saveMemoryFile': {
+                try {
+                    const kind = message.kind;
+                    if (kind !== 'memory' && kind !== 'user' && kind !== 'agents') break;
+                    const text = typeof message.content === 'string' ? message.content : '';
+                    this.memoryFiles = await this.goalConfigController.saveMemoryFile(kind, text, this.getCurrentCwd());
+                    this.postMessage({ type: 'memoryFileSaved', kind, success: true, files: this.memoryFiles });
+                    this.refresh();
+                } catch (err: any) {
+                    this.postMessage({ type: 'memoryFileSaved', kind: message.kind, success: false, error: err?.message || String(err) });
+                }
+                break;
+            }
+            case 'loadRemoteControl': {
+                await this.refreshRemoteControl();
+                break;
+            }
+            case 'saveRemoteSettings': {
+                try {
+                    this.remoteSettings = sanitizeRemoteSettings({ ...this.remoteSettings, ...(message.settings || {}) });
+                    await this.context.globalState.update('hermes.remoteSettings', this.remoteSettings);
+                    const pluginRes = this.remoteControlController.syncMirrorPlugin(this.remoteSettings);
+                    this.remoteDiscovered.mirrorPluginEnabled = pluginRes.enabled;
+                    this.postMessage({ type: 'remoteControlSaved', success: true, remoteControl: this.buildRemoteControlState() });
+                    this.refresh();
+                } catch (err: any) {
+                    this.postMessage({ type: 'remoteControlSaved', success: false, error: err?.message || String(err) });
+                }
+                break;
+            }
+            case 'saveRemoteApprovers': {
+                try {
+                    const saved = this.remoteControlController.saveApprovers((message as any).approvers);
+                    this.remoteDiscovered.approvers = saved;
+                    this.remoteDiscovered.approversIsWildcard = saved.length === 0 || saved.includes('*');
+                    this.postMessage({ type: 'remoteApproversSaved', success: true, approvers: saved, approversIsWildcard: this.remoteDiscovered.approversIsWildcard });
+                    this.refresh();
+                } catch (err: any) {
+                    this.postMessage({ type: 'remoteApproversSaved', success: false, error: err?.message || String(err) });
+                }
+                break;
+            }
+            case 'handoffSession': {
+                const sid = typeof (message as any).sessionId === 'string' && (message as any).sessionId.trim()
+                    ? (message as any).sessionId.trim()
+                    : (this.currentSessionId || '');
+                const plat = typeof (message as any).platform === 'string' && (message as any).platform.trim()
+                    ? (message as any).platform.trim().toLowerCase()
+                    : this.remoteSettings.defaultPlatform;
+                if (!this.remoteSettings.handoffEnabled) {
+                    this.postMessage({ type: 'handoffResult', success: false, error: 'Enable Handoff mode in Settings -> Remote first.' });
+                    break;
+                }
+                if (!sid || !plat) {
+                    this.postMessage({ type: 'handoffResult', success: false, error: 'Select a session and a configured target platform.' });
+                    break;
+                }
+                const res = await this.remoteControlController.requestHandoff(sid, plat);
+                if (res.success) {
+                    this.allSessions = await this.sessionService.getSessions(50);
+                }
+                this.postMessage({ type: 'handoffResult', sessionId: sid, platform: plat, ...res });
+                this.refresh();
+                break;
+            }
+            case 'testMirrorAlert': {
+                const plat = typeof (message as any).platform === 'string' ? (message as any).platform.trim().toLowerCase() : this.remoteSettings.mirrorPlatform;
+                if (!plat) {
+                    this.postMessage({ type: 'mirrorAlertResult', success: false, error: 'Select a target platform first.' });
+                    break;
+                }
+                const alertRes = await this.remoteControlController.sendMirrorAlert(
+                    plat,
+                    `[Hermes VS Code] Live mirror test alert (session ${(this.currentSessionId || 'none').slice(0, 12)}).`
+                );
+                this.postMessage({ type: 'mirrorAlertResult', platform: plat, ...alertRes });
+                break;
+            }
             case 'updateSetting':
                 await this.handleUpdateSetting(message.key, message.value);
                 break;
@@ -1094,7 +1269,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             modelConfig: this.modelConfig,
             quotaInfo: this.quotaInfo,
             prevTokenUsage: this.tokenUsage,
-            usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, reasoningTokens: 0 },
+            usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, reasoningTokens: 0, isContextWindow: true },
             dbUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, reasoningTokens: 0, apiCallCount: 0 }
         });
         await ctx?.sessionsProvider?.loadSessions();
@@ -1199,12 +1374,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.pendingAgentMessage = '';
         this.pendingThinking = '';
         this.isStreamingInsideThink = false;
+        this.isTurnActive = true;
         this.agentActivity = { state: 'thinking', label: 'Thinking...', detail: '' };
         this.messages.push({ id: `msg-${Date.now() + 1}`, role: 'assistant', content: '', thinking: '', timestamp: new Date() });
         this.refresh();
 
         const ctx = this.extCtx();
         if (!ctx?.client) {
+            this.isTurnActive = false;
             this.agentActivity = { state: 'idle', label: 'Disconnected', detail: '' };
             this.addMessage({ role: 'system', content: 'Hermes is not connected. Click "Connect to Hermes" first.' });
             this.refresh();
@@ -1232,10 +1409,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                     effectivePrompt = `${promptText}\n${fileBlocks}`.trim();
                 }
             }
+            const activeCwd = this.getCurrentCwd();
             if (goalMode) {
-                effectivePrompt = `${GOAL_MODE_PREFIX}\n${effectivePrompt}`;
-            }
-            if (this.selectedCwd) {
+                let agentsSnippet = '';
+                if (this.goalSettings.injectAgentsMdSummary) {
+                    const agentsFile = this.goalConfigController.readMemoryFiles(activeCwd).find((f) => f.kind === 'agents');
+                    agentsSnippet = agentsFile?.content || '';
+                }
+                effectivePrompt = `${buildGoalPromptPrefix(this.goalSettings, activeCwd, agentsSnippet)}\n${effectivePrompt}`;
+            } else if (this.goalSettings.injectEnvContext) {
+                effectivePrompt = `${buildEnvContextLine(activeCwd)}\n${effectivePrompt}`;
+            } else if (this.selectedCwd) {
                 effectivePrompt = `[Active Working Directory: ${this.selectedCwd}]\n${effectivePrompt}`;
             }
 
@@ -1260,6 +1444,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 });
             }
         } finally {
+            this.isTurnActive = false;
             this.agentActivity = { state: 'idle', label: this.connected ? 'Local CLI' : 'Disconnected', detail: '' };
             if (this.currentSessionId && this.sessionService) {
                 try {
@@ -1300,12 +1485,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
 
     private async cancelTurn(): Promise<void> {
+        this.resolveAllPendingPermissions('cancelled');
+        this.pendingAgentMessage = '';
+        this.pendingThinking = '';
+        this.isStreamingInsideThink = false;
+        this.isTurnActive = false;
         this.agentActivity = { state: 'idle', label: this.connected ? 'Local CLI' : 'Disconnected', detail: '' };
         const ctx = this.extCtx();
+        ctx?.permissionHandler?.cancelAllPending?.();
         if (ctx?.client && this.currentSessionId) {
-            await ctx.client.cancelTurn(this.currentSessionId);
+            try {
+                await ctx.client.cancelTurn(this.currentSessionId);
+            } catch (err) {
+                this.logger.warn('Error while cancelling ACP turn:', err);
+            }
         }
         this.refresh();
+        this.postMessage({ type: 'turnComplete', agentActivity: this.agentActivity });
     }
 
     private async createNewSession(customCwd?: string): Promise<void> {
@@ -1337,6 +1533,34 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
+    private buildRemoteControlState() {
+        return {
+            settings: this.remoteSettings,
+            platforms: this.remoteDiscovered.platforms,
+            approvalsMode: this.remoteDiscovered.approvalsMode,
+            approvers: this.remoteDiscovered.approvers,
+            approversIsWildcard: this.remoteDiscovered.approversIsWildcard,
+            mirrorPluginEnabled: this.remoteDiscovered.mirrorPluginEnabled,
+            loading: this.remoteLoading,
+            error: this.remoteError
+        };
+    }
+
+    private async refreshRemoteControl(): Promise<void> {
+        this.remoteLoading = true;
+        this.remoteError = null;
+        this.refresh();
+        try {
+            this.remoteDiscovered = await this.remoteControlController.discoverPlatforms();
+        } catch (err: any) {
+            this.remoteError = err?.message || String(err);
+            this.logger.warn('Failed to discover messaging platforms:', err);
+        } finally {
+            this.remoteLoading = false;
+            this.refresh();
+        }
+    }
+
     refresh(): void {
         if (!this.view) return;
         const ctx = this.extCtx();
@@ -1360,12 +1584,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             planTasks: this.planTasks,
             systemStatus: this.systemStatus,
             agentActivity: this.agentActivity,
+            goalSettings: this.goalSettings,
+            guardrailConfig: this.guardrailConfig || this.goalConfigController.readGuardrails(),
+            memoryFiles: this.memoryFiles,
+            remoteControl: this.buildRemoteControlState(),
             config: {
                 autoApprove: ctx?.config?.get('autoApprovePermissions', false) || false,
                 autoSyncOnStartup: wsCfg.get<boolean>('autoSyncOnStartup', true),
                 language: cfgLang === 'fa' ? 'fa' : 'en',
                 cwd: this.getCurrentCwd(),
-                version: this.context.extension?.packageJSON?.version || '1.2.1'
+                version: this.context.extension?.packageJSON?.version || ''
             }
         });
     }

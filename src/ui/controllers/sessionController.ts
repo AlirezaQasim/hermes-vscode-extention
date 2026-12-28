@@ -112,17 +112,35 @@ export class SessionController {
         const { modelConfig, quotaInfo, prevTokenUsage, usage, dbUsage } = opts;
         const activeModel = modelConfig?.current?.model || dbUsage?.model || '';
         const activeProvider = modelConfig?.current?.provider || dbUsage?.provider || '';
+        const isWindowUsage = usage?.isContextWindow === true;
         const ceiling = this.configService.resolveModelContextWithSource(
             activeModel,
             activeProvider,
-            usage?.maxContextTokens || usage?.size
+            isWindowUsage ? (usage?.maxContextTokens || usage?.size) : prevTokenUsage?.maxContext
         );
         const maxContext = ceiling.limit || 128000;
-        const prompt = usage?.promptTokens ?? usage?.prompt ?? dbUsage?.inputTokens ?? 0;
-        const completion = usage?.completionTokens ?? usage?.completion ?? dbUsage?.outputTokens ?? 0;
-        const total = usage?.totalTokens ?? usage?.total ?? (prompt + completion);
-        const contextRemaining = Math.max(0, maxContext - total);
-        const percentUsed = maxContext > 0 ? Math.min(100, Math.round((total / maxContext) * 1000) / 10) : 0;
+
+        // Strictly separate active single-request context occupancy (`usage_update`)
+        // from cumulative session counters (`state.db` / `PromptResponse.usage`).
+        const modelChanged = Boolean(prevTokenUsage?.modelName && activeModel && prevTokenUsage.modelName !== activeModel);
+        const contextUsed = isWindowUsage
+            ? Math.max(0, Number(usage?.totalTokens ?? usage?.promptTokens ?? 0))
+            : modelChanged
+            ? 0
+            : Math.max(0, Number(prevTokenUsage?.contextUsed ?? 0));
+
+        const sessionInputTokens = !isWindowUsage && (usage?.promptTokens !== undefined || dbUsage?.inputTokens !== undefined)
+            ? Number(usage?.promptTokens ?? dbUsage?.inputTokens ?? 0)
+            : Number(dbUsage?.inputTokens ?? prevTokenUsage?.sessionInputTokens ?? 0);
+        const sessionOutputTokens = !isWindowUsage && (usage?.completionTokens !== undefined || dbUsage?.outputTokens !== undefined)
+            ? Number(usage?.completionTokens ?? dbUsage?.outputTokens ?? 0)
+            : Number(dbUsage?.outputTokens ?? prevTokenUsage?.sessionOutputTokens ?? 0);
+        const sessionTotalTokens = !isWindowUsage && usage?.totalTokens !== undefined
+            ? Number(usage.totalTokens)
+            : Math.max(sessionInputTokens + sessionOutputTokens, Number(prevTokenUsage?.sessionTotalTokens ?? 0));
+
+        const contextRemaining = Math.max(0, maxContext - contextUsed);
+        const percentUsed = maxContext > 0 ? Math.min(100, Math.round((contextUsed / maxContext) * 1000) / 10) : 0;
 
         const q = quotaInfo || modelConfig?.quota || {};
         const todayRequests = Math.max(
@@ -131,16 +149,19 @@ export class SessionController {
         );
 
         return {
-            prompt,
-            completion,
-            total,
-            contextUsed: total,
+            prompt: sessionInputTokens,
+            completion: sessionOutputTokens,
+            total: contextUsed,
+            contextUsed,
             contextRemaining,
             maxContext,
             percentUsed,
             ceilingSource: ceiling.source,
-            cachedTokens: usage?.cachedTokens ?? dbUsage?.cacheReadTokens ?? 0,
-            reasoningTokens: usage?.reasoningTokens ?? dbUsage?.reasoningTokens ?? 0,
+            sessionInputTokens,
+            sessionOutputTokens,
+            sessionTotalTokens,
+            cachedTokens: usage?.cachedTokens ?? dbUsage?.cacheReadTokens ?? prevTokenUsage?.cachedTokens ?? 0,
+            reasoningTokens: usage?.reasoningTokens ?? dbUsage?.reasoningTokens ?? prevTokenUsage?.reasoningTokens ?? 0,
             apiCallCount: Number(dbUsage?.apiCallCount ?? prevTokenUsage?.apiCallCount ?? 0),
             todayRequests,
             quotaProvider: q?.provider || activeProvider,

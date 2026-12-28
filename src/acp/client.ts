@@ -95,6 +95,8 @@ export interface ACPTokenUsage {
     maxContextTokens?: number;
     cachedTokens?: number;
     size?: number;
+    /** True strictly when figures represent active single-request context window occupancy (`usage_update`). */
+    isContextWindow?: boolean;
 }
 
 export class HermesACPClient extends EventEmitter {
@@ -107,6 +109,7 @@ export class HermesACPClient extends EventEmitter {
     private isConnected = false;
     private currentSessionId: string | null = null;
     private isReplayingHistory = false;
+    private replayGraceUntil = 0;
     private suppressTurnEvents = false;
     private availableAcpModels: any[] = [];
     private currentAcpModelId = '';
@@ -491,7 +494,8 @@ export class HermesACPClient extends EventEmitter {
                 const sessionId = params?.sessionId || params?.session_id || this.currentSessionId || '';
 
                 // Always emit usage_update even during history replay so Session Load hydrates real context usage!
-                if (this.isReplayingHistory && updateKind !== 'usage_update' && updateKind !== 'usage') {
+                const inReplayGrace = Date.now() < this.replayGraceUntil;
+                if ((this.isReplayingHistory || inReplayGrace) && updateKind !== 'usage_update' && updateKind !== 'usage') {
                     return;
                 }
                 if (this.suppressTurnEvents && updateKind !== 'usage_update' && updateKind !== 'usage') {
@@ -531,12 +535,16 @@ export class HermesACPClient extends EventEmitter {
                 } else if (updateKind === 'plan') {
                     this.emit('planUpdate', updatePayload.entries || updatePayload.content, sessionId);
                 } else if (updateKind === 'usage_update' || updateKind === 'usage') {
+                    const usedRaw = typeof updatePayload.used === 'number' ? updatePayload.used : undefined;
+                    const sizeRaw = typeof updatePayload.size === 'number' ? updatePayload.size : undefined;
+                    const isWindowUpdate = updateKind === 'usage_update' || usedRaw !== undefined || sizeRaw !== undefined;
                     const usage: ACPTokenUsage = {
-                        promptTokens: updatePayload.inputTokens || updatePayload.promptTokens || updatePayload.used || 0,
+                        promptTokens: updatePayload.inputTokens || updatePayload.promptTokens || usedRaw || 0,
                         completionTokens: updatePayload.outputTokens || updatePayload.completionTokens || 0,
-                        totalTokens: updatePayload.totalTokens || updatePayload.used || 0,
-                        maxContextTokens: updatePayload.size || updatePayload.modelContextWindow,
-                        cachedTokens: updatePayload.cachedTokens || updatePayload.cachedInputTokens
+                        totalTokens: usedRaw !== undefined ? usedRaw : (updatePayload.totalTokens || 0),
+                        maxContextTokens: sizeRaw || updatePayload.modelContextWindow,
+                        cachedTokens: updatePayload.cachedTokens || updatePayload.cachedInputTokens,
+                        isContextWindow: isWindowUpdate
                     };
                     (usage as any).reasoningTokens = updatePayload.reasoningTokens || 0;
                     this.emit('tokenUsage', usage);
@@ -554,12 +562,14 @@ export class HermesACPClient extends EventEmitter {
             case 'token/usage':
             case 'usage/update': {
                 const u = params?.usage || params || {};
+                const hasWindowFields = typeof u.used === 'number' || typeof u.size === 'number' || typeof u.maxContextTokens === 'number' || typeof u.modelContextWindow === 'number';
                 const usage: ACPTokenUsage = {
                     promptTokens: u.promptTokens || u.inputTokens || u.used || 0,
                     completionTokens: u.completionTokens || u.outputTokens || 0,
-                    totalTokens: u.totalTokens || u.used || ((u.inputTokens || 0) + (u.outputTokens || 0)),
+                    totalTokens: typeof u.used === 'number' ? u.used : (u.totalTokens || ((u.inputTokens || 0) + (u.outputTokens || 0))),
                     maxContextTokens: u.size || u.maxContextTokens || u.modelContextWindow,
-                    cachedTokens: u.cachedTokens || u.cachedInputTokens
+                    cachedTokens: u.cachedTokens || u.cachedInputTokens,
+                    isContextWindow: hasWindowFields
                 };
                 this.emit('tokenUsage', usage);
                 break;
@@ -682,12 +692,15 @@ export class HermesACPClient extends EventEmitter {
     async loadSession(sessionId: string, cwd: string): Promise<ACPSession | null> {
         const safeCwd = getHermesSafeCwd(cwd);
         this.isReplayingHistory = true;
+        this.replayGraceUntil = 0;
+        let loadSucceeded = false;
         try {
             const response = await this.sendRequest('session/load', {
                 sessionId,
                 cwd: safeCwd,
                 mcpServers: []
-            }, 30000);
+            }, 60000);
+            loadSucceeded = true;
             if (response) {
                 this.currentSessionId = response.sessionId;
                 this.captureSessionCapabilities(response);
@@ -701,6 +714,9 @@ export class HermesACPClient extends EventEmitter {
             return response;
         } finally {
             this.isReplayingHistory = false;
+            // Hold a short replay grace window even after timeout/settle so buffered stdio replay
+            // notifications never leak into live streaming state or duplicate DB tool calls.
+            this.replayGraceUntil = Date.now() + (loadSucceeded ? 2500 : 4000);
         }
     }
 
@@ -759,11 +775,13 @@ export class HermesACPClient extends EventEmitter {
 
         if (result && result.usage) {
             const u = result.usage;
+            // PromptResponse.usage (`turn_usage` in Hermes) carries cumulative session counters, NOT active context occupancy.
             this.emit('tokenUsage', {
                 promptTokens: u.inputTokens || u.promptTokens || 0,
                 completionTokens: u.outputTokens || u.completionTokens || 0,
                 totalTokens: u.totalTokens || ((u.inputTokens || 0) + (u.outputTokens || 0)),
-                cachedTokens: u.cachedInputTokens || u.cachedTokens
+                cachedTokens: u.cachedInputTokens || u.cachedTokens,
+                isContextWindow: false
             });
         }
 
@@ -785,10 +803,27 @@ export class HermesACPClient extends EventEmitter {
         }
     }
 
+    private sendNotification(method: string, params: any): void {
+        if (!this.process || !this.process.stdin) {
+            this.logger.warn(`Cannot send notification ${method}: Hermes ACP is not connected`);
+            return;
+        }
+        const message = {
+            jsonrpc: '2.0',
+            method,
+            params
+        };
+        const data = JSON.stringify(message) + '\n';
+        this.process.stdin.write(data, (error) => {
+            if (error) {
+                this.logger.error(`Failed to send notification ${method}`, error);
+            }
+        });
+    }
+
     async cancelTurn(sessionId: string): Promise<void> {
-        await this.sendRequest('session/cancel', {
-            sessionId
-        }, 10000);
+        // Hermes ACP (`acp/agent/router.py:112`) registers `session/cancel` as a JSON-RPC notification (no `id`).
+        this.sendNotification('session/cancel', { sessionId });
     }
 
     async listSessions(): Promise<any[]> {

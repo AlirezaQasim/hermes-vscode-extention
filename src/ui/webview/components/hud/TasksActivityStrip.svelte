@@ -1,20 +1,25 @@
 <script>
     import { onMount, onDestroy, createEventDispatcher } from 'svelte';
     import { messages } from '../../state/chatStore';
-    import { planTasksStore, tasksDrawerOpenStore, tasksPinnedStore } from '../../state/uiStore';
+    import { planTasksStore, tasksDrawerOpenStore, tasksPinnedStore, jumpToToolIdStore } from '../../state/uiStore';
     import { tStore as t } from '../../i18n';
+    import Icon from '../common/Icon.svelte';
 
     const dispatch = createEventDispatcher();
 
     let innerTab = 'plan';
+    let toolFilter = 'all';
     let dockEl;
     let headerRowEl;
 
     $: allTools = (() => {
         const list = [];
         for (const msg of $messages) {
-            if (!msg.toolCalls || !Array.isArray(msg.toolCalls)) continue;
+            if (msg.role === 'tool' || !msg.toolCalls || !Array.isArray(msg.toolCalls)) continue;
             for (const tc of msg.toolCalls) {
+                const rawArgs = tc.args || tc.arguments;
+                if (typeof rawArgs === 'string' && /^\{\s*"output"\s*:/.test(rawArgs.trim())) continue;
+                if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) && Object.keys(rawArgs).length === 1 && 'output' in rawArgs) continue;
                 list.push(tc);
             }
         }
@@ -28,6 +33,15 @@
 
     $: toolsDone = allTools.filter((tc) => tc.status === 'done').length;
     $: toolsRunning = allTools.filter((tc) => tc.status === 'running').length;
+    $: toolsFailed = allTools.filter((tc) => tc.status === 'error' || tc.status === 'failed').length;
+    $: toolsInterrupted = allTools.filter((tc) => tc.status === 'interrupted').length;
+    $: filteredTools = allTools.filter((tc) => {
+        if (toolFilter === 'running') return tc.status === 'running';
+        if (toolFilter === 'failed') return tc.status === 'error' || tc.status === 'failed';
+        if (toolFilter === 'interrupted') return tc.status === 'interrupted';
+        return true;
+    });
+
     $: planDone = $planTasksStore.filter((p) => p.status === 'done').length;
     $: planRunning = $planTasksStore.filter((p) => p.status === 'running').length;
     $: planTotal = $planTasksStore.length;
@@ -42,12 +56,18 @@
     $: summaryParts = (() => {
         const parts = [];
         if (planTotal > 0) parts.push(`${planDone}/${planTotal} ${$t('tasks.tasksWord')}`);
-        if (allTools.length > 0) parts.push(`${allTools.length} ${toolsRunning > 0 ? $t('tasks.toolRunningWord') : $t('tasks.toolsWord')}`);
+        if (allTools.length > 0) {
+            const toolChunks = [];
+            if (toolsRunning > 0) toolChunks.push(`${toolsRunning} ${$t('tasks.running')}`);
+            if (toolsDone > 0) toolChunks.push(`${toolsDone} ${$t('tasks.done')}`);
+            if (toolsFailed > 0) toolChunks.push(`${toolsFailed} ${$t('tasks.error')}`);
+            if (toolsInterrupted > 0) toolChunks.push(`${toolsInterrupted} ${$t('tasks.interrupted')}`);
+            parts.push(toolChunks.length > 0 ? toolChunks.join(' · ') : `${allTools.length} ${$t('tasks.toolsWord')}`);
+        }
         if (subagentCalls.length > 0) parts.push(`${subagentCalls.length} ${$t('tasks.subagentsWord')}`);
         return parts.join(' · ');
     })();
 
-    // Auto-select the first populated tab when opening if plan is empty
     $: if ($tasksDrawerOpenStore && innerTab === 'plan' && planTotal === 0) {
         if (subagentCalls.length > 0) innerTab = 'subagents';
         else if (allTools.length > 0) innerTab = 'tools';
@@ -63,6 +83,14 @@
         e.stopPropagation();
         tasksPinnedStore.update((v) => !v);
         dispatch('layoutChange');
+    }
+
+    function jumpToTool(tcId) {
+        jumpToToolIdStore.set(tcId);
+        if (!$tasksPinnedStore) {
+            tasksDrawerOpenStore.set(false);
+            dispatch('toggle', { open: false });
+        }
     }
 
     function handleOutsideClick(e) {
@@ -111,7 +139,7 @@
         }
         detail = detail.replace(/\s+/g, ' ').trim();
         if (!detail || detail === name) return name;
-        const short = detail.length > 52 ? detail.slice(0, 50) + '…' : detail;
+        const short = detail.length > 60 ? detail.slice(0, 58) + '…' : detail;
         return `${name}: ${short}`;
     }
 
@@ -143,29 +171,31 @@
                 on:click|stopPropagation={toggleOpen}
             >
                 <span class="tasks-summary-left">
-                    <span class="tasks-status-dot {toolsRunning > 0 || planRunning > 0 ? 'running' : 'done'}">
-                        {toolsRunning > 0 || planRunning > 0 ? '◉' : '✓'}
+                    <span class="tasks-status-dot {toolsRunning > 0 || planRunning > 0 ? 'running' : toolsFailed > 0 ? 'error' : 'done'}">
+                        <Icon name={toolsRunning > 0 || planRunning > 0 ? 'spinner' : toolsFailed > 0 ? 'alert' : 'check'} size={13} className={toolsRunning > 0 || planRunning > 0 ? 'spinning' : ''} />
                     </span>
-                    <span class="tasks-summary-text">{summaryParts || $t('tasks.stripLabel')}</span>
+                    <span class="tasks-summary-text tabular">{summaryParts || $t('tasks.stripLabel')}</span>
                 </span>
                 <span class="tasks-summary-right">
                     <span class="tasks-progress-track" aria-hidden="true">
                         <span class="tasks-progress-fill" style="width: {progressPct}%;"></span>
                     </span>
-                    <span class="tasks-caret">{$tasksDrawerOpenStore ? '▴' : '▾'}</span>
+                    <span class="tasks-caret">
+                        <Icon name={$tasksDrawerOpenStore ? 'chevronUp' : 'chevronDown'} size={13} />
+                    </span>
                 </span>
             </button>
 
-            {#if $tasksDrawerOpenStore}
-                <button
-                    type="button"
-                    id="tasks-pin-btn"
-                    class="pin-btn"
-                    aria-pressed={$tasksPinnedStore}
-                    title={$t('tasks.pinTitle')}
-                    on:click={togglePin}
-                >📌</button>
-            {/if}
+            <button
+                type="button"
+                id="tasks-pin-btn"
+                class="pin-btn {$tasksPinnedStore ? 'is-active' : ''}"
+                aria-pressed={$tasksPinnedStore}
+                title={$t('tasks.pinTitle')}
+                on:click={togglePin}
+            >
+                <Icon name="pin" size={13} />
+            </button>
         </div>
 
         {#if $tasksDrawerOpenStore}
@@ -201,11 +231,11 @@
                         {:else}
                             {#each $planTasksStore as item (item.id)}
                                 <div class="tasks-row {item.status === 'done' ? 'is-done' : ''}">
-                                    <span class="tasks-row-label bidi-plaintext" dir="auto">
+                                    <span class="tasks-row-label tasks-row-wrap bidi-plaintext" dir="auto">
                                         <span class="tasks-row-icon status-{item.status}">
-                                            {item.status === 'done' ? '✓' : item.status === 'running' ? '◉' : item.status === 'error' ? '✕' : '○'}
+                                            <Icon name={item.status === 'done' ? 'check' : item.status === 'running' ? 'spinner' : item.status === 'error' ? 'x' : 'circle'} size={12} className={item.status === 'running' ? 'spinning' : ''} />
                                         </span>
-                                        <span>{item.label}</span>
+                                        <span class="tasks-label-text">{item.label}</span>
                                     </span>
                                     <span class="status-badge badge-{item.status}">
                                         {item.status === 'done' ? $t('tasks.done') : item.status === 'running' ? $t('tasks.running') : item.status === 'error' ? $t('tasks.error') : $t('tasks.pending')}
@@ -215,17 +245,25 @@
                         {/if}
                     </div>
                 {:else if innerTab === 'tools'}
+                    <div class="tasks-filter-row">
+                        <button type="button" class="chip-mini {toolFilter === 'all' ? 'active' : ''}" on:click={() => (toolFilter = 'all')}>{$t('models.filter.all')} ({allTools.length})</button>
+                        <button type="button" class="chip-mini {toolFilter === 'running' ? 'active' : ''}" on:click={() => (toolFilter = 'running')}>{$t('tasks.running')} ({toolsRunning})</button>
+                        <button type="button" class="chip-mini {toolFilter === 'failed' ? 'active' : ''}" on:click={() => (toolFilter = 'failed')}>{$t('tasks.error')} ({toolsFailed})</button>
+                        {#if toolsInterrupted > 0}
+                            <button type="button" class="chip-mini {toolFilter === 'interrupted' ? 'active' : ''}" on:click={() => (toolFilter = 'interrupted')}>{$t('tasks.interrupted')} ({toolsInterrupted})</button>
+                        {/if}
+                    </div>
                     <div class="tasks-tab-content tasks-mono">
-                        {#if allTools.length === 0}
+                        {#if filteredTools.length === 0}
                             <div class="tasks-empty">{$t('tasks.emptyTools')}</div>
                         {:else}
-                            {#each allTools as tc (tc.id)}
-                                <div class="tasks-tool-row">
-                                    <span class="tasks-row-label" dir="ltr" title={formatToolLabel(tc)}>{formatToolLabel(tc)}</span>
-                                    <span class="status-badge badge-{tc.status === 'running' ? 'running' : tc.status === 'error' ? 'error' : 'done'}">
-                                        {tc.status === 'running' ? $t('tasks.running') : tc.status === 'error' ? $t('tasks.error') : $t('tasks.done')}
+                            {#each filteredTools as tc (tc.id)}
+                                <button type="button" class="tasks-tool-row tasks-tool-jump" on:click={() => jumpToTool(tc.id)} title={formatToolLabel(tc)}>
+                                    <span class="tasks-row-label" dir="ltr">{formatToolLabel(tc)}</span>
+                                    <span class="status-badge badge-{tc.status === 'running' ? 'running' : tc.status === 'error' || tc.status === 'failed' ? 'error' : tc.status === 'interrupted' ? 'interrupted' : 'done'}">
+                                        {tc.status === 'running' ? $t('tasks.running') : tc.status === 'error' || tc.status === 'failed' ? $t('tasks.error') : tc.status === 'interrupted' ? $t('tasks.interrupted') : $t('tasks.done')}
                                     </span>
-                                </div>
+                                </button>
                             {/each}
                         {/if}
                     </div>
@@ -236,7 +274,7 @@
                         {:else}
                             {#each subagentCalls as sa (sa.id)}
                                 <div class="tasks-row">
-                                    <span class="tasks-row-label bidi-plaintext" dir="auto">🤖 {sa.title || sa.args?.goal || sa.args?.task || sa.name}</span>
+                                    <span class="tasks-row-label tasks-row-wrap bidi-plaintext" dir="auto">{sa.title || sa.args?.goal || sa.args?.task || sa.name}</span>
                                     <span class="status-badge badge-{sa.status === 'running' ? 'running' : sa.status === 'error' ? 'error' : 'done'}">
                                         {sa.status === 'running' ? $t('tasks.running') : sa.status === 'error' ? $t('tasks.error') : $t('tasks.done')}
                                     </span>

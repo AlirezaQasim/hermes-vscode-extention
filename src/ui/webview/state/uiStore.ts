@@ -2,11 +2,15 @@ import { writable } from 'svelte/store';
 import type {
     CatalogSyncState,
     ConnectorInfo,
+    GoalArchitectureSettings,
+    HermesGuardrailConfig,
     MarketplaceSkillItem,
     McpServerInfo,
+    MemoryFileEntry,
     NotificationItem,
     PlanTaskItem,
     PluginInfo,
+    RemoteControlState,
     SystemStatusInfo,
     TabId,
     WebviewToHostMessage
@@ -40,8 +44,48 @@ export const isConnected = writable<boolean>(false);
 export const autoApproveSetting = writable<boolean>(false);
 export const autoSyncOnStartupSetting = writable<boolean>(true);
 export const cwdSetting = writable<string>('');
-export const appVersion = writable<string>('1.2.1');
+export const appVersion = writable<string>('');
 export const goalModeStore = writable<boolean>(false);
+export const goalSettingsStore = writable<GoalArchitectureSettings>({
+    injectEnvContext: true,
+    requireVerification: true,
+    proposeBeforeOutOfScope: true,
+    injectAgentsMdSummary: false,
+    circuitBreakerEnabled: true,
+    circuitBreakerFailures: 3,
+    circuitBreakerMinutes: 15
+});
+export const guardrailConfigStore = writable<HermesGuardrailConfig>({
+    compressionEnabled: true,
+    compressionThreshold: 0.52,
+    warningsEnabled: true,
+    hardStopEnabled: false,
+    hardStopExactFailure: 5,
+    hardStopSameToolFailure: 8,
+    memoryCharLimit: 2200,
+    userCharLimit: 1375
+});
+export const memoryFilesStore = writable<MemoryFileEntry[]>([]);
+export const remoteControlStore = writable<RemoteControlState>({
+    settings: {
+        handoffEnabled: false,
+        defaultPlatform: '',
+        mirrorEnabled: false,
+        mirrorPlatform: '',
+        mirrorToolProgress: false,
+        mirrorApprovals: true,
+        mirrorTurnSummary: true,
+        mirrorIncludeDetails: false
+    },
+    platforms: [],
+    approvalsMode: 'manual',
+    approvers: [],
+    approversIsWildcard: true,
+    mirrorPluginEnabled: false,
+    loading: false,
+    error: null
+});
+export const jumpToToolIdStore = writable<string | null>(null);
 export const isSketchOpenStore = writable<boolean>(false);
 export const mcpServersStore = writable<McpServerInfo[]>([]);
 export const planTasksStore = writable<PlanTaskItem[]>([]);

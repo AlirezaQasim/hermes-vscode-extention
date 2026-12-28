@@ -1,5 +1,5 @@
 <script>
-    import { onDestroy } from 'svelte';
+    import { onMount, onDestroy } from 'svelte';
     import {
         activeTab,
         isConnected,
@@ -17,11 +17,11 @@
     import { skillsList } from '../../state/skillStore';
     import { attachFloatingPositioner, portal } from '../../utils/floatingPosition';
     import { tStore as t } from '../../i18n';
+    import Icon from '../common/Icon.svelte';
 
     let thinkingSeconds = 0;
     let thinkingInterval = null;
     let isNavDrawerOpen = false;
-    let hoverCloseTimer = null;
     let navTriggerEl;
     let navDrawerEl;
     let navPositionCleanup = null;
@@ -39,7 +39,7 @@
             preferTop: false,
             align: 'end',
             padding: 8,
-            gap: 8
+            gap: 6
         });
     } else if (!isNavDrawerOpen) {
         detachNavPositioner();
@@ -64,7 +64,6 @@
         }
     }
 
-    import { onMount } from 'svelte';
     onMount(() => {
         window.addEventListener('click', handleOutsideClick);
         return () => window.removeEventListener('click', handleOutsideClick);
@@ -72,7 +71,6 @@
 
     onDestroy(() => {
         if (thinkingInterval) clearInterval(thinkingInterval);
-        if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
         detachNavPositioner();
     });
 
@@ -94,30 +92,7 @@
         }
     }
 
-    let drawerOpenedByHoverAt = 0;
-
-    function openDrawer() {
-        if (hoverCloseTimer) {
-            clearTimeout(hoverCloseTimer);
-            hoverCloseTimer = null;
-        }
-        if (!isNavDrawerOpen) {
-            drawerOpenedByHoverAt = Date.now();
-            isNavDrawerOpen = true;
-        }
-    }
-
-    function scheduleCloseDrawer() {
-        if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
-        hoverCloseTimer = setTimeout(() => {
-            isNavDrawerOpen = false;
-        }, 220);
-    }
-
     function toggleDrawer() {
-        if (isNavDrawerOpen && Date.now() - drawerOpenedByHoverAt < 280) {
-            return;
-        }
         isNavDrawerOpen = !isNavDrawerOpen;
     }
 
@@ -168,7 +143,7 @@
         : $agentActivity.state === 'thinking'
         ? `${$t('status.thinking')} · ${thinkingSeconds.toFixed(1)}s`
         : $agentActivity.state === 'writing_skill'
-        ? ($agentActivity.detail ? `⚡ ${$agentActivity.detail}` : $t('status.writingSkill'))
+        ? ($agentActivity.detail || $t('status.writingSkill'))
         : $agentActivity.state === 'tool'
         ? ($agentActivity.label || $t('status.tool'))
         : $agentActivity.state === 'streaming'
@@ -176,138 +151,124 @@
         : $t('status.connected');
 
     $: statusTooltip = isSyncing ? syncStageText : statusLabel;
-
     $: installedPluginsCount = $pluginsListStore.filter((p) => p.installed).length;
     $: connectedConnectorsCount = $connectorsListStore.filter((c) => c.connected).length;
     $: enabledMcpCount = $mcpServersStore.filter((m) => m.enabled).length;
     $: effectiveTab = $activeTab === 'settings' ? 'models' : $activeTab;
 
     $: navItems = [
-        { id: 'chat', icon: '💬', label: $t('tab.chat'), badge: null },
-        { id: 'sessions', icon: '🕒', label: $t('tab.sessions'), badge: $sessionsList.length },
-        { id: 'skills', icon: '⚡', label: $t('tab.skills'), badge: $skillsList.length },
-        { id: 'plugins', icon: '🧩', label: $t('tab.plugins'), badge: installedPluginsCount },
-        { id: 'connectors', icon: '🔌', label: $t('tab.connectors'), badge: connectedConnectorsCount },
-        { id: 'mcp', icon: '🛰️', label: $t('tab.mcp'), badge: enabledMcpCount },
-        { id: 'models', icon: '⚙️', label: $t('tab.models'), badge: null }
+        { id: 'chat', icon: 'chat', label: $t('tab.chat'), badge: null },
+        { id: 'sessions', icon: 'history', label: $t('tab.sessions'), badge: $sessionsList.length },
+        { id: 'skills', icon: 'sparkles', label: $t('tab.skills'), badge: $skillsList.length },
+        { id: 'plugins', icon: 'puzzle', label: $t('tab.plugins'), badge: installedPluginsCount },
+        { id: 'connectors', icon: 'plug', label: $t('tab.connectors'), badge: connectedConnectorsCount },
+        { id: 'mcp', icon: 'server', label: $t('tab.mcp'), badge: enabledMcpCount },
+        { id: 'models', icon: 'sliders', label: $t('tab.models'), badge: null }
     ];
 
     $: currentNavItem = navItems.find((item) => item.id === effectiveTab) || navItems[0];
 </script>
 
-<header id="dashboard-navbar" class="hud-navbar hud-navbar-compact glass-chrome">
+<header id="dashboard-navbar" class="hud-navbar">
     <button type="button" class="brand brand-btn" on:click={() => setTab('chat')} title="Hermes Home">
-        <span class="brand-logo">⚚</span>
-        <div class="brand-titles">
-            <span class="brand-title">{$t('brand.title')}</span>
-            <span class="brand-subtitle">{$t('brand.subtitle')}</span>
-        </div>
+        <span class="brand-logo"><Icon name="hermes" size={16} /></span>
+        <span class="brand-title">{$t('brand.title')}</span>
     </button>
 
     <button
         type="button"
-        class="hud-status-pill chrome-pill {statusClass}"
+        class="hud-status-pill {statusClass}"
         id="hud-status-pill"
         title={statusTooltip}
         on:click={handleStatusClick}
     >
-        {#if $agentActivity.state === 'writing_skill'}
-            <span class="pulse-icon">⚡</span>
-        {:else if isSyncing}
-            <span class="spinning sync-pill-icon">↻</span>
+        {#if isSyncing}
+            <Icon name="refresh" size={12} className="spinning" />
         {:else}
             <span class="pulse-dot"></span>
         {/if}
-        <span class="status-label" id="hud-status-text">
-            {statusLabel}
-        </span>
+        <span class="status-label tabular" id="hud-status-text">{statusLabel}</span>
     </button>
 
     <div class="hud-right-controls">
         {#if $goalModeStore}
             <button
                 type="button"
-                class="hud-goal-badge chrome-pill"
+                class="hud-icon-btn goal-active-btn"
                 id="hud-goal-badge"
                 title={$t('goal.activeTooltip')}
                 on:click={() => goalModeStore.set(false)}
-            >🚀</button>
+            >
+                <Icon name="target" size={14} />
+            </button>
         {/if}
 
-        <!-- Lightweight Notification Tray Bell -->
         <button
             type="button"
-            class="hud-bell-btn chrome-pill {$notificationsStore.length > 0 ? 'has-items' : ''}"
+            class="hud-icon-btn {$notificationsStore.length > 0 ? 'has-items' : ''}"
             id="hud-notif-bell"
             title={$t('notif.title')}
             aria-label={$t('notif.title')}
             on:click|stopPropagation={toggleNotifTray}
         >
-            <span>🔔</span>
+            <Icon name="bell" size={14} />
             {#if $notificationsStore.length > 0}
-                <span class="hud-bell-badge" dir="ltr">{$notificationsStore.length}</span>
+                <span class="hud-bell-badge tabular" dir="ltr">{$notificationsStore.length}</span>
             {/if}
         </button>
 
-        <!-- Hover-Animated Navigation Drawer Trigger -->
-        <div
-            class="hud-nav-drawer-wrap"
-            role="navigation"
-            aria-label={$t('hud.openNav')}
-            on:mouseenter={openDrawer}
-            on:mouseleave={scheduleCloseDrawer}
-        >
+        <div class="hud-nav-drawer-wrap" role="navigation" aria-label={$t('hud.openNav')}>
             <button
                 type="button"
-                bind:this={navTriggerEl}
-                class="hud-nav-trigger chrome-pill {isNavDrawerOpen ? 'open' : ''}"
                 id="hud-nav-trigger"
+                class="hud-nav-trigger"
+                bind:this={navTriggerEl}
+                aria-haspopup="menu"
                 aria-expanded={isNavDrawerOpen}
-                aria-controls="hud-nav-drawer"
                 on:click|stopPropagation={toggleDrawer}
                 on:keydown={handleDrawerKeydown}
-                title={$t('hud.openNav')}
             >
-                <span class="nav-trigger-icon">{currentNavItem.icon}</span>
-                <span class="nav-trigger-label">{currentNavItem.label}</span>
-                <span class="nav-trigger-caret">▾</span>
+                <Icon name={currentNavItem.icon} size={13} />
+                <span class="hud-nav-trigger-label">{currentNavItem.label}</span>
+                <Icon name="chevronDown" size={12} />
             </button>
 
             {#if isNavDrawerOpen}
                 <div
                     id="hud-nav-drawer"
-                    use:portal
-                    bind:this={navDrawerEl}
-                    class="hud-nav-drawer"
+                    class="hud-nav-drawer popover-surface"
                     role="menu"
                     tabindex="-1"
-                    on:mouseenter={openDrawer}
-                    on:mouseleave={scheduleCloseDrawer}
+                    bind:this={navDrawerEl}
+                    use:portal={'#app-container'}
                     on:keydown={handleDrawerKeydown}
                 >
-                    <div class="hud-drawer-header">
-                        <span>{$t('hud.menuTitle')}</span>
-                        <span class="drawer-version-tag" dir="ltr">v1.2.1</span>
-                    </div>
-                    <div class="hud-drawer-grid">
-                        {#each navItems as item, idx (item.id)}
-                            <button
-                                type="button"
-                                role="menuitem"
-                                class="hud-drawer-item {effectiveTab === item.id ? 'active' : ''}"
-                                style="--stagger: {idx * 28}ms;"
-                                on:click={() => setTab(item.id)}
-                            >
-                                <span class="drawer-item-icon">{item.icon}</span>
-                                <span class="drawer-item-label">{item.label}</span>
-                                {#if item.badge !== null}
-                                    <span class="nav-badge" dir="ltr">{item.badge}</span>
-                                {/if}
-                            </button>
-                        {/each}
-                    </div>
+                    {#each navItems as item (item.id)}
+                        <button
+                            type="button"
+                            role="menuitem"
+                            class="hud-nav-item {effectiveTab === item.id ? 'active' : ''}"
+                            on:click={() => setTab(item.id)}
+                        >
+                            <span class="hud-nav-item-left">
+                                <Icon name={item.icon} size={14} />
+                                <span>{item.label}</span>
+                            </span>
+                            {#if item.badge !== null && item.badge > 0}
+                                <span class="hud-nav-badge tabular" dir="ltr">{item.badge}</span>
+                            {:else if effectiveTab === item.id}
+                                <span class="hud-nav-check"><Icon name="check" size={13} /></span>
+                            {/if}
+                        </button>
+                    {/each}
                 </div>
             {/if}
         </div>
     </div>
+
+    {#if isSyncing}
+        <div class="topbar-sync-bar" aria-hidden="true">
+            <div class="topbar-sync-bar-inner"></div>
+        </div>
+    {/if}
 </header>

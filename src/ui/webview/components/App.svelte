@@ -30,6 +30,10 @@
         tasksDrawerOpenStore,
         tasksPinnedStore,
         systemStatusStore,
+        goalSettingsStore,
+        guardrailConfigStore,
+        memoryFilesStore,
+        remoteControlStore,
         postToHost
     } from '../state/uiStore';
     import {
@@ -51,6 +55,7 @@
 
     import HudNavbar from './hud/HudNavbar.svelte';
     import TasksActivityStrip from './hud/TasksActivityStrip.svelte';
+    import Icon from './common/Icon.svelte';
     import MissionHub from './chat/MissionHub.svelte';
     import ChatTimeline from './chat/ChatTimeline.svelte';
     import CommandCapsule from './chat/CommandCapsule.svelte';
@@ -124,11 +129,14 @@
             if (!data) return;
 
             if (data.type === 'streamChunk') {
-                $isStreaming = true;
+                if (data.liveTurn !== false) {
+                    $isStreaming = true;
+                }
                 if (data.agentActivity) {
                     $agentActivity = data.agentActivity;
                     if (data.agentActivity.state === 'idle') $isStreaming = false;
                 }
+                if (data.liveTurn === false) return;
                 messages.update((list) => {
                     let lastMsg = list[list.length - 1];
                     if (!lastMsg || lastMsg.role !== 'assistant') {
@@ -146,12 +154,27 @@
             }
 
             if (data.type === 'toolCall') {
-                $isStreaming = true;
+                if (data.liveTurn !== false) {
+                    $isStreaming = true;
+                }
                 if (data.agentActivity) {
                     $agentActivity = data.agentActivity;
                     if (data.agentActivity.state === 'idle') $isStreaming = false;
                 }
                 messages.update((list) => {
+                    const tcId = data.toolCall?.id;
+                    if (tcId) {
+                        for (let i = list.length - 1; i >= 0; i--) {
+                            const m = list[i];
+                            if (!Array.isArray(m.toolCalls)) continue;
+                            const idx = m.toolCalls.findIndex((item) => item.id === tcId);
+                            if (idx !== -1) {
+                                m.toolCalls[idx] = { ...m.toolCalls[idx], ...data.toolCall };
+                                return list;
+                            }
+                        }
+                    }
+                    if (data.liveTurn === false) return list;
                     let lastMsg = list[list.length - 1];
                     if (!lastMsg || lastMsg.role !== 'assistant') {
                         lastMsg = { id: `msg-${Date.now()}`, role: 'assistant', content: '', thinking: '', toolCalls: [], timestamp: new Date() };
@@ -170,13 +193,17 @@
                     if (data.agentActivity.state === 'idle') $isStreaming = false;
                 }
                 messages.update((list) => {
-                    const lastMsg = list[list.length - 1];
-                    if (lastMsg && lastMsg.toolCalls) {
-                        const tc = lastMsg.toolCalls.find((item) => item.id === data.update.id);
+                    const targetId = data.update?.id;
+                    if (!targetId) return list;
+                    for (let i = list.length - 1; i >= 0; i--) {
+                        const m = list[i];
+                        if (!Array.isArray(m.toolCalls)) continue;
+                        const tc = m.toolCalls.find((item) => item.id === targetId);
                         if (tc) {
                             tc.status = data.update.status || 'done';
-                            tc.result = data.update.result;
-                            tc.error = data.update.error;
+                            if (data.update.result !== undefined) tc.result = data.update.result;
+                            if (data.update.error !== undefined) tc.error = data.update.error;
+                            return list;
                         }
                     }
                     return list;
@@ -348,6 +375,73 @@
                 return;
             }
 
+            if (data.type === 'goalSettingsSaved' && data.settings) {
+                goalSettingsStore.set(data.settings);
+                showToast($t('goal.settingsSaved'));
+                return;
+            }
+
+            if (data.type === 'guardrailConfigSaved') {
+                if (data.success && data.config) {
+                    guardrailConfigStore.set(data.config);
+                    showToast($t('goal.guardrailsSaved'));
+                } else {
+                    showToast(data.error || 'Failed to save config.yaml');
+                }
+                return;
+            }
+
+            if (data.type === 'memoryFilesLoaded' && Array.isArray(data.files)) {
+                memoryFilesStore.set(data.files);
+                return;
+            }
+
+            if (data.type === 'memoryFileSaved') {
+                if (data.success && Array.isArray(data.files)) {
+                    memoryFilesStore.set(data.files);
+                    showToast($t('memory.saved'));
+                } else {
+                    showToast(data.error || 'Failed to save memory file');
+                }
+                return;
+            }
+
+            if (data.type === 'remoteControlSaved') {
+                if (data.success && data.remoteControl) {
+                    remoteControlStore.set(data.remoteControl);
+                    showToast($t('remote.savedToast'));
+                } else {
+                    showToast(`⚠️ ${data.error || 'Failed to save remote settings'}`);
+                }
+                return;
+            }
+
+            if (data.type === 'remoteApproversSaved') {
+                if (data.success) {
+                    remoteControlStore.update((s) => ({
+                        ...s,
+                        approvers: data.approvers || [],
+                        approversIsWildcard: Boolean(data.approversIsWildcard)
+                    }));
+                    showToast($t('remote.approversSaved'));
+                } else {
+                    showToast(`⚠️ ${data.error || 'Invalid approver IDs'}`);
+                }
+                return;
+            }
+
+            if (data.type === 'handoffResult') {
+                if (data.success) showToast($t('remote.handoffQueued', { platform: data.platform || '' }));
+                else showToast(`⚠️ ${data.error || 'Handoff failed'}`);
+                return;
+            }
+
+            if (data.type === 'mirrorAlertResult') {
+                if (data.success) showToast($t('remote.testAlertSent'));
+                else showToast(`⚠️ ${data.error || 'Alert failed'}`);
+                return;
+            }
+
             if (data.type !== 'update') return;
 
             if (data.agentActivity) {
@@ -380,6 +474,10 @@
             if (data.mcpServers !== undefined) mcpServersStore.set(data.mcpServers);
             if (data.planTasks !== undefined) planTasksStore.set(data.planTasks);
             if (data.systemStatus !== undefined) $systemStatusStore = data.systemStatus;
+            if (data.goalSettings !== undefined) goalSettingsStore.set(data.goalSettings);
+            if (data.guardrailConfig !== undefined) guardrailConfigStore.set(data.guardrailConfig);
+            if (data.memoryFiles !== undefined) memoryFilesStore.set(data.memoryFiles);
+            if (data.remoteControl !== undefined) remoteControlStore.set(data.remoteControl);
             if (data.config) {
                 $autoApproveSetting = Boolean(data.config.autoApprove);
                 if (data.config.autoSyncOnStartup !== undefined) $autoSyncOnStartupSetting = Boolean(data.config.autoSyncOnStartup);
@@ -428,18 +526,19 @@
     }
 </script>
 
-<div id="app-container" class="hermes-app-container" lang={$locale} dir={$direction}>
-    <!-- Floating Glass Top Stack (Header + Alert Banners + Sticky Tasks Strip — nothing ever hides under navbar!) -->
-    <div id="top-overlay-stack" class="top-overlay-stack" bind:this={topStackEl}>
+<div id="app-container" class="hermes-app-container flex-shell" lang={$locale} dir={$direction}>
+    <!-- 1. Fixed Top Bar (40px, flex-none, opaque — zero floating clipping!) -->
+    <div id="top-overlay-stack" class="top-shell-stack" bind:this={topStackEl}>
         <div bind:this={headerWrapEl} class="top-header-wrap">
             <HudNavbar />
         </div>
 
+        <!-- 2. Inline Alert Slot (flex-none — strictly below header, never covers Active Model!) -->
         {#if !$isConnected && $activeTab === 'chat'}
             <div id="cli-disconnected-banner" class="cli-alert-banner top-stack-banner">
                 <div class="alert-content">
                     <div class="alert-info">
-                        <h4 class="alert-title">{$t('banner.title')}</h4>
+                        <h4 class="alert-title"><Icon name="alert" size={14} /> <span>{$t('banner.title')}</span></h4>
                         <p class="alert-desc">{$t('banner.desc')}</p>
                     </div>
                     <div class="alert-actions">
@@ -455,7 +554,7 @@
         {#if $tokenUsage && $tokenUsage.percentUsed >= 75 && $activeTab === 'chat'}
             <div class="context-alert-banner top-stack-banner {$tokenUsage.percentUsed >= 85 ? 'critical' : 'warning'}">
                 <div class="alert-content">
-                    <span>{$tokenUsage.percentUsed >= 85 ? '🚨' : '⚠️'}</span>
+                    <Icon name="alert" size={14} />
                     <span>
                         {$t('banner.contextOverflowTitle')}:
                         <strong dir="ltr">{$tokenUsage.percentUsed}%</strong>
@@ -463,11 +562,12 @@
                     </span>
                 </div>
                 <button type="button" class="btn-compress-action" on:click={handleCompressFromBanner}>
-                    🗜️ {$t('banner.compressAction')}
+                    <Icon name="compact" size={13} /> <span>{$t('banner.compressAction')}</span>
                 </button>
             </div>
         {/if}
 
+        <!-- 3. Run Plan Bar (flex-none, click-only, no protruding lip!) -->
         {#if $activeTab === 'chat'}
             <div class="top-tasks-wrap">
                 <TasksActivityStrip
@@ -479,17 +579,17 @@
         {/if}
     </div>
 
-    <!-- Lightweight Notification Tray Panel (positioned strictly below floating navbar) -->
+    <!-- Lightweight Notification Tray Panel -->
     {#if $isNotifTrayOpen}
         <div
             id="notif-tray-panel"
-            class="notif-tray-panel obsidian-card"
-            style="top: {notifTopOffset}px;"
+            class="notif-tray-panel popover-surface"
+            style="top: 46px;"
             role="region"
             aria-label={$t('notif.title')}
         >
             <div class="notif-tray-header">
-                <span>🔔 {$t('notif.title')}</span>
+                <span><Icon name="bell" size={13} /> {$t('notif.title')}</span>
                 {#if $notificationsStore.length > 0}
                     <button type="button" class="notif-clear-btn" on:click={clearNotifications}>
                         {$t('notif.clearAll')}
@@ -503,7 +603,7 @@
                     {#each $notificationsStore as item (item.id)}
                         <div class="notif-item level-{item.level}">
                             <span class="notif-msg bidi-plaintext" dir="auto">{item.message}</span>
-                            <button type="button" class="notif-dismiss-btn" aria-label={$t('notif.dismiss')} on:click={() => dismissNotification(item.id)}>✕</button>
+                            <button type="button" class="notif-dismiss-btn" aria-label={$t('notif.dismiss')} on:click={() => dismissNotification(item.id)}><Icon name="x" size={12} /></button>
                         </div>
                     {/each}
                 </div>
@@ -511,63 +611,49 @@
         </div>
     {/if}
 
-    <!-- Stacked subtle notification toast stack (max 2 visible, strictly below floating navbar) -->
+    <!-- Stacked subtle notification toast stack -->
     {#if $notificationsStore.length > 0 && !$isNotifTrayOpen}
-        <div class="notif-toast-stack" style="top: {notifTopOffset}px;" aria-live="polite">
+        <div class="notif-toast-stack" style="top: 48px;" aria-live="polite">
             {#each $notificationsStore.slice(0, 2) as toast (toast.id)}
                 <div class="notif-toast-card level-{toast.level}">
                     <span class="bidi-plaintext" dir="auto">{toast.message}</span>
-                    <button type="button" class="notif-dismiss-btn" aria-label={$t('notif.dismiss')} on:click={() => dismissNotification(toast.id)}>✕</button>
+                    <button type="button" class="notif-dismiss-btn" aria-label={$t('notif.dismiss')} on:click={() => dismissNotification(toast.id)}><Icon name="x" size={12} /></button>
                 </div>
             {/each}
         </div>
     {/if}
 
-    <!-- Tab 1: Chat View (full-height scrolling timeline behind floating glass header & composer) -->
-    <main id="tab-chat" class="tab-panel tab-chat-floating {$activeTab === 'chat' ? 'active' : ''}">
+    <!-- 4. Flex Main Panels (min-h-0 guarantees zero clipping behind header or composer!) -->
+    <main id="tab-chat" class="tab-panel tab-chat-shell {$activeTab === 'chat' ? 'active' : ''}">
         {#if $messages.length === 0}
-            <div
-                id="messages-container"
-                class="messages-container timeline-scroll-glass"
-                style="padding-top: {timelineTopPad}px; padding-bottom: {timelineBottomPad}px;"
-            >
+            <div id="messages-container" class="messages-container">
                 <MissionHub />
             </div>
         {:else}
-            <ChatTimeline topPadding={timelineTopPad} bottomPadding={timelineBottomPad} />
+            <ChatTimeline topPadding={8} bottomPadding={12} />
         {/if}
-        <div id="glass-composer-dock" class="glass-composer-dock" bind:this={composerDockEl}>
+        <div id="glass-composer-dock" class="composer-shell-dock" bind:this={composerDockEl}>
             <CommandCapsule />
         </div>
     </main>
 
-    <!-- Tab 2: Sessions Panel -->
-    <main id="tab-sessions" class="tab-panel tab-panel-padded {$activeTab === 'sessions' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
+    <!-- Management Panels (uniform clean scroll containers, zero header overlap!) -->
+    <main id="tab-sessions" class="tab-panel tab-panel-padded {$activeTab === 'sessions' ? 'active' : ''}">
         <SessionsPanel />
     </main>
-
-    <!-- Tab 3: Skills Panel -->
-    <main id="tab-skills" class="tab-panel tab-panel-padded {$activeTab === 'skills' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
+    <main id="tab-skills" class="tab-panel tab-panel-padded {$activeTab === 'skills' ? 'active' : ''}">
         <SkillsPanel />
     </main>
-
-    <!-- Tab 4: Plugins Panel -->
-    <main id="tab-plugins" class="tab-panel tab-panel-padded {$activeTab === 'plugins' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
+    <main id="tab-plugins" class="tab-panel tab-panel-padded {$activeTab === 'plugins' ? 'active' : ''}">
         <PluginsPanel />
     </main>
-
-    <!-- Tab 5: Connectors Panel -->
-    <main id="tab-connectors" class="tab-panel tab-panel-padded {$activeTab === 'connectors' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
+    <main id="tab-connectors" class="tab-panel tab-panel-padded {$activeTab === 'connectors' ? 'active' : ''}">
         <ConnectorsPanel />
     </main>
-
-    <!-- Tab 6: MCP Servers Panel -->
-    <main id="tab-mcp" class="tab-panel tab-panel-padded {$activeTab === 'mcp' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
+    <main id="tab-mcp" class="tab-panel tab-panel-padded {$activeTab === 'mcp' ? 'active' : ''}">
         <McpPanel />
     </main>
-
-    <!-- Tab 7: Models & Settings Panel -->
-    <main id="tab-models" class="tab-panel tab-panel-padded {$activeTab === 'models' || $activeTab === 'settings' ? 'active' : ''}" style="padding-top: {panelTopPad}px;">
+    <main id="tab-models" class="tab-panel tab-panel-padded {$activeTab === 'models' || $activeTab === 'settings' ? 'active' : ''}">
         <ModelsPanel />
     </main>
 

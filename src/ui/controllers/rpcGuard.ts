@@ -57,7 +57,16 @@ const ALLOWED_MSG_TYPES = new Set<WebviewToHostMessage['type']>([
     'toggleMcpServer',
     'openConfigFile',
     'permissionDecision',
-    'quickSwapModel'
+    'quickSwapModel',
+    'saveGoalSettings',
+    'saveGuardrailConfig',
+    'loadMemoryFiles',
+    'saveMemoryFile',
+    'loadRemoteControl',
+    'saveRemoteSettings',
+    'saveRemoteApprovers',
+    'handoffSession',
+    'testMirrorAlert'
 ]);
 
 /**

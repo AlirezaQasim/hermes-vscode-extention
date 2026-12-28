@@ -151,7 +151,7 @@
                     </div>
 
                     {#if plugin.description}
-                        <div class="card-desc bidi-plaintext" dir="auto">
+                        <div class="card-desc bidi-plaintext" dir="auto" title={plugin.description}>
                             {plugin.description}
                         </div>
                     {/if}

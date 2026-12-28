@@ -22,6 +22,7 @@
     import { attachFloatingPositioner, portal } from '../../utils/floatingPosition';
     import { tStore as t } from '../../i18n';
     import CommandPalette from './CommandPalette.svelte';
+    import Icon from '../common/Icon.svelte';
 
     let inputText = '';
     let textareaElement;
@@ -71,19 +72,21 @@
         return String(num);
     }
 
-    $: contextTotal = $tokenUsage?.contextUsed ?? $tokenUsage?.total ?? 0;
+    $: contextTotal = $tokenUsage?.contextUsed ?? 0;
     $: contextMax = $tokenUsage?.maxContext || 128000;
     $: contextRemaining = $tokenUsage?.contextRemaining ?? Math.max(0, contextMax - contextTotal);
     $: contextPercent = $tokenUsage?.percentUsed !== undefined ? $tokenUsage.percentUsed : (contextMax > 0 ? Math.min(100, Math.round((contextTotal / contextMax) * 1000) / 10) : 0);
+    $: sessionTotalTokens = $tokenUsage?.sessionTotalTokens ?? (($tokenUsage?.sessionInputTokens ?? 0) + ($tokenUsage?.sessionOutputTokens ?? 0));
     $: contextHealth = contextPercent >= 85 ? 'critical' : (contextPercent >= 70 ? 'warning' : 'healthy');
-    $: contextIcon = contextPercent >= 85 ? '🚨' : (contextPercent >= 70 ? '⚠️' : '⚡');
+    $: contextIconName = contextPercent >= 70 ? 'alert' : 'circle';
     $: reqUsed = $tokenUsage?.requestsUsed;
     $: reqLimit = $tokenUsage?.requestsLimit;
     $: reqRemaining = $tokenUsage?.requestsRemaining;
     $: sessionCalls = $tokenUsage?.apiCallCount || 0;
     $: todayCalls = $tokenUsage?.todayRequests || 0;
     $: cachedCount = $tokenUsage?.cachedTokens || 0;
-    $: promptCount = $tokenUsage?.prompt || 0;
+    $: promptCount = $tokenUsage?.sessionInputTokens ?? $tokenUsage?.prompt ?? 0;
+    $: completionCount = $tokenUsage?.sessionOutputTokens ?? $tokenUsage?.completion ?? 0;
     $: cacheHitPct = (cachedCount + promptCount) > 0 ? Math.round((cachedCount / (cachedCount + promptCount)) * 100) : 0;
     $: quotaWindows = Array.isArray($tokenUsage?.quotaWindows) ? $tokenUsage.quotaWindows : [];
 
@@ -515,14 +518,14 @@
         >
             <div class="telemetry-hud-header">
                 <div class="telemetry-hud-title">
-                    <span>{contextIcon}</span>
+                    <Icon name={contextIconName} size={14} />
                     <span>{$t('hud.title')}</span>
                 </div>
                 <div class="telemetry-hud-actions">
                     <button type="button" class="telemetry-mini-btn" on:click={handleRefreshTelemetry}>
-                        🔄 {$t('hud.refreshTelemetry')}
+                        <Icon name="refresh" size={12} /> {$t('hud.refreshTelemetry')}
                     </button>
-                    <button type="button" class="telemetry-mini-btn" on:click={() => isTelemetryHudOpen = false} aria-label={$t('modal.close')}>✕</button>
+                    <button type="button" class="telemetry-mini-btn" on:click={() => isTelemetryHudOpen = false} aria-label={$t('modal.close')}><Icon name="x" size={12} /></button>
                 </div>
             </div>
 
@@ -554,17 +557,21 @@
                 <div class="telemetry-section-label">
                     <span>{$t('hud.tokensBreakdown')}</span>
                     <button type="button" class="telemetry-mini-btn" on:click={handleQuickCompress}>
-                        🗜️ {$t('banner.compressAction')}
+                        <Icon name="compact" size={12} /> {$t('banner.compressAction')}
                     </button>
                 </div>
                 <div class="telemetry-stats-grid">
+                    <div class="telemetry-stat-box three-col">
+                        <span class="telemetry-stat-k">{$t('hud.sessionCumulative')}</span>
+                        <span class="telemetry-stat-v tabular" dir="ltr">{sessionTotalTokens.toLocaleString()}</span>
+                    </div>
                     <div class="telemetry-stat-box">
                         <span class="telemetry-stat-k">{$t('hud.prompt')}</span>
-                        <span class="telemetry-stat-v" dir="ltr">{promptCount.toLocaleString()}</span>
+                        <span class="telemetry-stat-v tabular" dir="ltr">{promptCount.toLocaleString()}</span>
                     </div>
                     <div class="telemetry-stat-box">
                         <span class="telemetry-stat-k">{$t('hud.output')}</span>
-                        <span class="telemetry-stat-v" dir="ltr">{($tokenUsage?.completion || 0).toLocaleString()}</span>
+                        <span class="telemetry-stat-v tabular" dir="ltr">{completionCount.toLocaleString()}</span>
                     </div>
                     <div class="telemetry-stat-box">
                         <span class="telemetry-stat-k">{$t('hud.cached')} ({cacheHitPct}%)</span>
@@ -673,7 +680,7 @@
                 on:focus={() => isFocused = true}
                 on:blur={() => isFocused = false}
                 placeholder={$isStreaming ? $t('composer.placeholderStreaming') : $t('composer.placeholder')}
-                rows="1"
+                rows="2"
             ></textarea>
 
             <span class="capsule-hint" id="capsule-hint">{$t('composer.hint')}</span>
@@ -685,25 +692,25 @@
                 <!-- Model Switcher Pill -->
                 <button 
                     type="button" 
-                    class="capsule-model-pill chrome-pill" 
-                    id="capsule-model-pill" 
+                    class="capsule-model-pill chrome-pill"
+                    id="capsule-model-pill"
+                    dir="ltr"
                     title={$t('composer.selectModel')}
                     on:click={openModelPicker}
                 >
-                    <span class="model-pill-icon">🤖</span>
                     <span class="model-pill-name" id="capsule-model-name"><bdi>{cleanModel}</bdi></span>
-                    <span class="model-pill-arrow">▾</span>
+                    <Icon name="chevronDown" size={11} />
                 </button>
 
                 <!-- Reasoning Effort Pill -->
-                <button 
-                    type="button" 
-                    class="capsule-model-pill chrome-pill capsule-reasoning-pill" 
-                    id="capsule-reasoning-pill" 
+                <button
+                    type="button"
+                    class="capsule-model-pill chrome-pill capsule-reasoning-pill"
+                    id="capsule-reasoning-pill"
+                    dir="ltr"
                     title={$t('composer.reasoningTitle', { effort: $selectedReasoningEffort || 'high' })}
                     on:click={openModelPicker}
                 >
-                    <span class="model-pill-icon">🧠</span>
                     <span class="model-pill-name" id="capsule-reasoning-name"><bdi>{$selectedReasoningEffort || 'high'}</bdi></span>
                 </button>
 
@@ -716,8 +723,8 @@
                     title={$t('composer.contextTitle', { used: formatTokens(contextTotal), remaining: formatTokens(contextRemaining), max: formatTokens(contextMax), pct: contextPercent })}
                     on:click|stopPropagation={toggleTelemetryHud}
                 >
-                    <span class="model-pill-icon">{contextIcon}</span>
-                    <span class="model-pill-name context-pill-text" dir="ltr">
+                    <Icon name={contextIconName} size={11} />
+                    <span class="model-pill-name context-pill-text tabular" dir="ltr">
                         {formatTokens(contextTotal)}/{formatTokens(contextMax)} ({contextPercent}%)
                         {#if reqLimit !== null && reqLimit !== undefined}
                             · {reqUsed ?? 0}/{reqLimit}
@@ -731,8 +738,9 @@
                         type="button"
                         class="capsule-model-pill capsule-context-pill {contextHealth} compress-action-tag"
                         title={$t('composer.compressTitle')}
+                        aria-label={$t('composer.compressTitle')}
                         on:click={handleQuickCompress}
-                    >🗜️</button>
+                    ><Icon name="compact" size={12} /></button>
                 {/if}
 
                 <!-- Visual CWD Selector Chip -->
@@ -740,14 +748,15 @@
                     <button 
                         type="button" 
                         bind:this={cwdBtnEl}
-                        class="capsule-cwd-pill chrome-pill" 
-                        id="capsule-cwd-pill" 
+                        class="capsule-cwd-pill chrome-pill"
+                        id="capsule-cwd-pill"
+                        dir="ltr"
                         title={$t('composer.cwdTitle')}
                         on:click|stopPropagation={toggleCwdMenu}
                     >
-                        <span>📁</span>
+                        <Icon name="folder" size={12} />
                         <span class="cwd-name"><bdi>{displayCwd}</bdi></span>
-                        <span>▾</span>
+                        <Icon name="chevronDown" size={11} />
                     </button>
 
                     {#if isCwdDropdownOpen}
@@ -774,7 +783,9 @@
                         </div>
                     {/if}
                 </div>
+            </div>
 
+            <div class="capsule-right-tools">
                 <!-- Purple Neon Hover Action Dock (+) — clamped via floatingPosition.ts -->
                 <div
                     class="capsule-dock-wrap"
@@ -873,9 +884,7 @@
                         </div>
                     {/if}
                 </div>
-            </div>
 
-            <div class="capsule-right-tools">
                 <!-- Show recording indicator inline ONLY while actively recording -->
                 {#if isRecording}
                     <div class="voice-recording-pill">
@@ -890,14 +899,12 @@
                 {/if}
                 <button
                     type="button"
-                    class="capsule-action-btn accent-gold-btn {$isStreaming ? 'streaming' : ''}"
+                    class="capsule-action-btn accent-primary-btn {$isStreaming ? 'streaming' : ''}"
                     id="btn-capsule-action"
                     title={$isStreaming ? $t('composer.stop') : $t('composer.send')}
                     on:click={handleActionClick}
                 >
-                    <span class="action-icon" id="capsule-action-icon">
-                        {$isStreaming ? '■' : '↑'}
-                    </span>
+                    <Icon name={$isStreaming ? 'stop' : 'send'} size={13} />
                 </button>
             </div>
         </div>
